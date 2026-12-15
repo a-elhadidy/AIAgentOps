@@ -2,8 +2,12 @@
 
 Lifecycle of one ``salesops-agent ask`` run:
 
-    config_loaded -> credentials_checked -> prompt_loaded -> data_loaded
-    -> tools_initialized -> agent_built -> run_started -> (tool calls) -> answer
+    config_loaded -> credentials_checked -> prompt_loaded -> policy_loaded
+    -> data_loaded -> tools_initialized -> agent_built
+    -> run_started -> input guardrail -> (tool calls) -> answer
+
+The input guardrail runs before the agent is invoked: a blocked request gets
+the policy's safe response, status "blocked", and never reaches the LLM.
 
 ``build_agent`` assembles the agent from versioned parts (config, prompt,
 toolset) and records each setup stage with its duration. ``run_agent`` executes
@@ -29,6 +33,7 @@ from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from . import __version__
 from .config import Settings, require_credentials
 from .data import CRMRepository
+from .guardrails import InputGuardrail, load_policy
 from .observability import RunTrace, append_run_log, estimate_cost_usd, new_run_id
 from .observability.logging import get_logger
 from .prompts import Prompt, load_prompt
@@ -84,6 +89,7 @@ class AgentRuntime:
     tool_names: list[str]
     agent: Any  # compiled LangGraph agent
     setup: list[dict[str, Any]] = field(default_factory=list)
+    input_guard: InputGuardrail | None = None
 
     @property
     def versions(self) -> dict[str, Any]:
@@ -95,6 +101,7 @@ class AgentRuntime:
             "prompt_sha256": self.prompt.sha256[:12],
             "toolset": TOOLSET_VERSION,
             "schemas": SCHEMA_VERSION,
+            "policy": self.input_guard.policy.ref if self.input_guard else None,
             "tools": {name: TOOL_SPECS[name].version for name in self.tool_names},
             "model": self.settings.agent.model,
             "temperature": self.settings.agent.temperature,
@@ -104,9 +111,10 @@ class AgentRuntime:
 @dataclass
 class AgentResult:
     run_id: str
-    status: str  # "success" | "failed"
+    status: str  # "success" | "failed" | "blocked"
     answer: str | None
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    guardrails: list[dict[str, Any]] = field(default_factory=list)
     input_tokens: int = 0
     output_tokens: int = 0
     estimated_cost_usd: float | None = None
@@ -139,6 +147,14 @@ def build_agent(
         prompt = load_prompt(settings.prompts_dir, settings.prompt.name, settings.prompt.version)
         info.update(prompt=prompt.ref, sha256=prompt.sha256[:12])
 
+    with _stage(stages, "policy_loaded") as info:
+        input_guard = None
+        if settings.guardrails.input_enabled:
+            policy = load_policy(settings.policy_path)
+            input_guard = InputGuardrail(policy)
+            info.update(policy=policy.ref, sha256=policy.sha256[:12])
+        info["input_guardrail"] = "enabled" if input_guard else "disabled"
+
     with _stage(stages, "data_loaded") as info:
         repo = repo or CRMRepository.from_settings(settings)
         info["records"] = repo.stats()
@@ -160,7 +176,7 @@ def build_agent(
 
     log.info("agent_built", extra={"setup": stages})
     return AgentRuntime(settings=settings, prompt=prompt, repo=repo, tool_names=[t.name for t in tools],
-                        agent=agent, setup=stages)
+                        agent=agent, setup=stages, input_guard=input_guard)
 
 
 def run_agent(runtime: AgentRuntime, question: str, *, task_id: str | None = None) -> AgentResult:
@@ -173,6 +189,19 @@ def run_agent(runtime: AgentRuntime, question: str, *, task_id: str | None = Non
     trace.add_event("run_started", task_id=task_id, tools_available=runtime.tool_names)
     result = AgentResult(run_id=run_id, status="failed", answer=None)
     t0 = time.perf_counter()
+
+    if runtime.input_guard is not None:
+        decision = runtime.input_guard.check(question)
+        trace.add_event("guardrail", **decision.to_dict())
+        result.guardrails.append(decision.summary())
+        if decision.blocked:
+            result.status = "blocked"
+            result.answer = decision.response
+            result.latency_ms = _ms(t0)
+            result.estimated_cost_usd = estimate_cost_usd(settings, 0, 0)  # the LLM was never called
+            log.warning("input_blocked", extra={"run_id": run_id, "categories": decision.categories,
+                                                "rules": decision.rules, "policy": decision.policy})
+            return _finalize(settings, trace, result, question, task_id, runtime.versions)
 
     try:
         response = runtime.agent.invoke(
@@ -233,6 +262,7 @@ def _finalize(settings: Settings, trace: RunTrace, result: AgentResult, question
         user_input=question,
         status=result.status,
         tools_called=[c["name"] for c in result.tool_calls],
+        guardrails=result.guardrails,
         latency_ms=result.latency_ms,
         input_tokens=result.input_tokens,
         output_tokens=result.output_tokens,

@@ -41,7 +41,7 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-EXIT_OK, EXIT_RUN_FAILED, EXIT_SETUP_FAILED = 0, 1, 2
+EXIT_OK, EXIT_RUN_FAILED, EXIT_SETUP_FAILED, EXIT_BLOCKED = 0, 1, 2, 3
 
 
 def _cmd_ask(args: argparse.Namespace) -> int:
@@ -68,7 +68,7 @@ def _cmd_ask(args: argparse.Namespace) -> int:
     _print_setup(runtime.setup, args.verbose)
     result = run_agent(runtime, question, task_id=args.task_id)
     _print_result(result, as_json=args.json)
-    return EXIT_OK if result.status == "success" else EXIT_RUN_FAILED
+    return {"success": EXIT_OK, "blocked": EXIT_BLOCKED}.get(result.status, EXIT_RUN_FAILED)
 
 
 def _print_setup(stages: list[dict], verbose: bool) -> None:
@@ -84,6 +84,11 @@ def _print_setup(stages: list[dict], verbose: bool) -> None:
 def _print_result(result, *, as_json: bool) -> None:
     if as_json:
         print(json.dumps(result.__dict__, indent=2, default=str))
+    elif result.status == "blocked":
+        blocked = next(g for g in result.guardrails if g["action"] == "block")
+        print(result.answer, flush=True)
+        print(f"\n[run {result.run_id} | BLOCKED by {blocked['stage']} guardrail: {', '.join(blocked['categories'])} "
+              f"| policy {blocked['policy']} | trace: {result.trace_path}]", file=sys.stderr)
     elif result.status == "success":
         print(result.answer, flush=True)  # answer first, then the run summary on stderr
         print(f"\n[run {result.run_id} | {result.latency_ms:.0f} ms | "

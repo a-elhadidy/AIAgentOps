@@ -4,7 +4,8 @@ Problem this solves: in the prototype, "the same prompt produced different
 behavior a week later" and nobody could tell whether a prompt, tool, dependency
 or config change caused it.
 
-Every versioned artifact (prompts, tools, schemas, config, evaluation suites) gets a fingerprint (SHA-256 of its content).
+Every versioned artifact (prompts, tools, schemas, config, guardrail policies,
+evaluation suites) gets a fingerprint (SHA-256 of its content).
 ``versions.lock.json`` records the version and fingerprint of each one, and the
 rule is simple:
 
@@ -30,6 +31,7 @@ from typing import Any
 from .config import Settings
 from .data import CRMRepository
 from .evaluation.tasks import load_suite
+from .guardrails import load_policy
 from .observability.tracing import TRACE_SCHEMA_VERSION, RunTrace
 from .prompts import list_prompt_versions, load_prompt
 from .schemas import ALL_SCHEMAS, SCHEMA_VERSION
@@ -94,6 +96,11 @@ def build_manifest(settings: Settings) -> dict[str, Artifact]:
     for name, model in ALL_SCHEMAS.items():
         artifacts.append(Artifact(f"schema:{name}", SCHEMA_VERSION, _sha(model.model_json_schema())))
     artifacts.append(Artifact("schema:RunTrace", TRACE_SCHEMA_VERSION, _sha([f.name for f in fields(RunTrace)])))
+
+    policies_dir = settings.root / "policies"
+    for policy_file in sorted(policies_dir.glob("*.yaml")) if policies_dir.exists() else []:
+        policy = load_policy(policy_file)
+        artifacts.append(Artifact(f"policy:{policy.policy}", policy.policy_version, policy.sha256))
 
     evals_dir = settings.root / "evals"
     for suite_file in sorted(evals_dir.glob("*.yaml")) if evals_dir.exists() else []:

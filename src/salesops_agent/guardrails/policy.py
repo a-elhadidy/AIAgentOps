@@ -1,0 +1,70 @@
+"""Guardrail policy loading (``policies/<policy>.yaml``)."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from pathlib import Path
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class PolicyError(RuntimeError):
+    """Raised when a guardrail policy file is missing or invalid."""
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+def _check_regexes(patterns: list[str]) -> list[str]:
+    for p in patterns:
+        try:
+            re.compile(p, re.IGNORECASE)
+        except re.error as exc:
+            raise ValueError(f"invalid regex {p!r}: {exc}") from exc
+    return patterns
+
+
+class InputCategory(_Strict):
+    description: str
+    response: str = Field(min_length=1)
+    patterns: list[str] = Field(min_length=1)
+    exceptions: list[str] = []
+
+    _validate_patterns = field_validator("patterns", "exceptions")(_check_regexes)
+
+
+class InputPolicy(_Strict):
+    max_chars: int = Field(4000, gt=0)
+    too_long_response: str
+    categories: dict[str, InputCategory] = Field(min_length=1)  # order = priority
+
+
+class Policy(_Strict):
+    policy: str
+    policy_version: str
+    description: str = ""
+    input: InputPolicy
+
+    # Filled in by load_policy().
+    path: Path = Path(".")
+    sha256: str = ""
+
+    @property
+    def ref(self) -> str:
+        return f"{self.policy}@{self.policy_version}"
+
+
+def load_policy(path: Path) -> Policy:
+    if not path.exists():
+        raise PolicyError(f"Guardrail policy not found: {path}")
+    text = path.read_text(encoding="utf-8")
+    try:
+        policy = Policy.model_validate(yaml.safe_load(text) or {})
+    except Exception as exc:
+        raise PolicyError(f"Invalid guardrail policy {path}:\n{exc}") from exc
+    policy.path = path
+    policy.sha256 = hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).hexdigest()
+    return policy

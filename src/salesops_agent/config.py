@@ -45,6 +45,11 @@ class ToolSettings(_Strict):
     enabled: list[str]
 
 
+class GuardrailSettings(_Strict):
+    policy: Path
+    input_enabled: bool = True
+
+
 class DataSettings(_Strict):
     dir: Path
     files: dict[str, str]
@@ -67,6 +72,7 @@ class Settings(_Strict):
     agent: AgentSettings
     prompt: PromptRef
     tools: ToolSettings
+    guardrails: GuardrailSettings
     data: DataSettings
     paths: PathSettings
     pricing: dict[str, ModelPricing] = {}
@@ -99,6 +105,10 @@ class Settings(_Strict):
     @property
     def reports_dir(self) -> Path:
         return self.resolve(self.paths.reports_dir)
+
+    @property
+    def policy_path(self) -> Path:
+        return self.resolve(self.guardrails.policy)
 
     @property
     def prompts_dir(self) -> Path:

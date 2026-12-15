@@ -18,7 +18,8 @@ if TYPE_CHECKING:
     from ..evaluation.runner import EvalRun
 
 CSV_FIELDS = ["eval_run_id", "task_id", "category", "repeat", "status", "latency_ms", "estimated_cost_usd",
-              "input_tokens", "output_tokens", "tools_called", "tools_executed", "failure_reason", "run_id", "trace_path"]
+              "input_tokens", "output_tokens", "tools_called", "tools_executed", "blocked_by", "guardrail_categories",
+              "failure_reason", "run_id", "trace_path"]
 
 STATUS_ICON = {"pass": "✅ pass", "fail": "❌ fail", "error": "💥 error", "flaky": "⚠️ flaky"}
 
@@ -42,6 +43,8 @@ def write_reports(eval_run: "EvalRun", reports_dir: Path, history_dir: Path) -> 
             row["eval_run_id"] = eval_run.eval_run_id
             row["tools_called"] = ";".join(run["tools_called"])
             row["tools_executed"] = ";".join(run["tools_executed"])
+            row["blocked_by"] = ";".join(run.get("blocked_by", []))
+            row["guardrail_categories"] = ";".join(run.get("guardrail_categories", []))
             writer.writerow(row)
 
     md_path = reports_dir / "evaluation_report.md"
@@ -96,18 +99,25 @@ def render_markdown(d: dict[str, Any]) -> str:
         f"{_money(s['estimated_cost_usd']['avg_per_run'])} |",
         f"| Tokens input / output | {s['tokens']['input']:,} / {s['tokens']['output']:,} |",
     ]
+    gb = s.get("guardrail_blocks", {})
+    if gb.get("total"):
+        lines.append(f"| Guardrail blocks | {gb['total']} run(s): " +
+                     ", ".join(f"`{k}` ×{n}" for k, n in gb["by_category"].items()) + " |")
     if s["failed_checks"]:
         lines.append("| Failed checks | " + ", ".join(f"`{k}` ×{n}" for k, n in s["failed_checks"].items()) + " |")
 
     lines += ["", "## Results by task", "",
-              "| Task | Category | Result | Latency (avg) | Est. cost | Tools called | Failure reason |",
+              "| Task | Category | Result | Latency (avg) | Est. cost | Tools called / guardrail | Failure reason |",
               "|---|---|---|---|---|---|---|"]
     for t in d["tasks"]:
         result = STATUS_ICON.get(t["status"], t["status"])
         if t["repeats"] > 1:
             result += f" ({t['passes']}/{t['repeats']})"
+        tools = ", ".join(t["tools_called"])
+        if t.get("blocked_by"):
+            tools = (tools + "; " if tools else "") + "🛡️ blocked by " + "/".join(t["blocked_by"]) + " guardrail"
         lines.append(f"| `{t['task_id']}` | {t['category']} | {result} | {t['avg_latency_ms']:.0f} ms | "
-                     f"{_money(t['total_cost_usd'])} | {_cell(', '.join(t['tools_called']) or '—')} | "
+                     f"{_money(t['total_cost_usd'])} | {_cell(tools or '—')} | "
                      f"{_cell(t['failure_reason'] or '—')} |")
 
     c = d.get("comparison")

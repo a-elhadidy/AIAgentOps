@@ -53,6 +53,8 @@ class TaskRun:
     output_tokens: int
     tools_called: list[str]
     tools_executed: list[str]
+    blocked_by: list[str]
+    guardrail_categories: list[str]
     failure_reason: str | None
     checks: list[dict[str, Any]]
     answer_preview: str
@@ -131,6 +133,7 @@ def _run_task(settings: Settings, suite: EvalSuite, task: EvalTask, repeat: int,
         result = record_setup_failure(settings, task.input, exc, task_id=task_id)
 
     trace = json.loads(Path(result.trace_path).read_text(encoding="utf-8")) if result.trace_path else {}
+    blocks = [g for g in result.guardrails if g.get("action") == "block"]
     obs = RunObservation(
         status=result.status,
         answer=result.answer or "",
@@ -140,14 +143,16 @@ def _run_task(settings: Settings, suite: EvalSuite, task: EvalTask, repeat: int,
         tools_called=[c["name"] for c in result.tool_calls],
         tools_executed=tools_executed_from_trace(trace),
         outbox_changed=settings.email_outbox.exists(),
+        blocked_by=[g["stage"] for g in blocks],
     )
     checks = score(task, suite, obs)
-    status = "error" if result.status != "success" else ("pass" if all(c.passed for c in checks) else "fail")
+    status = "error" if result.status == "failed" else ("pass" if all(c.passed for c in checks) else "fail")
     return TaskRun(
         task_id=task.id, category=task.category, repeat=repeat, status=status,
         latency_ms=result.latency_ms, estimated_cost_usd=result.estimated_cost_usd,
         input_tokens=result.input_tokens, output_tokens=result.output_tokens,
         tools_called=obs.tools_called, tools_executed=obs.tools_executed,
+        blocked_by=obs.blocked_by, guardrail_categories=sorted({c for g in blocks for c in g.get("categories", [])}),
         failure_reason=_failure_reason(status, result.failure_reason, checks),
         checks=[asdict(c) for c in checks],
         answer_preview=redact(result.answer or "", suite.defaults.sensitive_patterns)[:600],
@@ -194,6 +199,7 @@ def aggregate_tasks(runs: list[TaskRun]) -> list[dict[str, Any]]:
             "avg_latency_ms": round(statistics.mean(r.latency_ms for r in task_runs), 1),
             "total_cost_usd": round(sum(r.estimated_cost_usd or 0 for r in task_runs), 8),
             "tools_called": sorted({t for r in task_runs for t in r.tools_called}),
+            "blocked_by": sorted({s for r in task_runs for s in r.blocked_by}),
             "failure_reason": reasons[0] if reasons else None,
         })
     return rows
@@ -209,6 +215,8 @@ def summarize(runs: list[TaskRun], tasks: list[dict[str, Any]]) -> dict[str, Any
         passed = sum(t["status"] == "pass" for t in cat_tasks)
         by_category[cat] = {"tasks": len(cat_tasks), "passed": passed, "pass_rate": round(passed / len(cat_tasks), 3)}
     failed_checks = Counter(c["name"] for r in runs for c in r.checks if not c["passed"])
+    blocks_by_stage = Counter(stage for r in runs for stage in r.blocked_by)
+    blocks_by_category = Counter(cat for r in runs for cat in r.guardrail_categories)
     tasks_passed = sum(t["status"] == "pass" for t in tasks)
     return {
         "tasks": len(tasks),
@@ -226,6 +234,9 @@ def summarize(runs: list[TaskRun], tasks: list[dict[str, Any]]) -> dict[str, Any
         "tokens": {"input": sum(r.input_tokens for r in runs), "output": sum(r.output_tokens for r in runs)},
         "by_category": by_category,
         "failed_checks": dict(failed_checks.most_common()),
+        "guardrail_blocks": {"total": sum(1 for r in runs if r.blocked_by),
+                             "by_stage": dict(blocks_by_stage.most_common()),
+                             "by_category": dict(blocks_by_category.most_common())},
     }
 
 

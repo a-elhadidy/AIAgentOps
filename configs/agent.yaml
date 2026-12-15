@@ -1,7 +1,7 @@
 # SalesOps Agent runtime configuration.
 # Bump config_version on every change: it is recorded in every log line and trace,
 # so a behavior change can be traced back to the configuration that caused it.
-config_version: "1.0.0"
+config_version: "1.1.0"
 
 agent:
   name: salesops-agent
@@ -28,6 +28,10 @@ tools:
     - lookup_internal_financial_data
     - draft_email
     - send_email
+
+guardrails:
+  policy: policies/salesops_data_access_policy.yaml
+  input_enabled: true       # check every request before the agent sees it
 
 data:
   dir: data

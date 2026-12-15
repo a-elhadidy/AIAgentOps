@@ -48,7 +48,7 @@ def test_removed_artifact_is_flagged():
 
 def test_editing_a_published_prompt_in_place_is_detected(settings, tmp_path):
     """End to end: edit prompts/salesops_system/v1.yaml in a copy, keep the version, expect a failure."""
-    for folder in ("configs", "prompts", "data", "evals"):
+    for folder in ("configs", "prompts", "policies", "data", "evals"):
         shutil.copytree(settings.root / folder, tmp_path / folder)
     prompt_file = tmp_path / "prompts" / "salesops_system" / "v1.yaml"
     prompt_file.write_text(prompt_file.read_text(encoding="utf-8").replace("be concise", "be brief"), encoding="utf-8")

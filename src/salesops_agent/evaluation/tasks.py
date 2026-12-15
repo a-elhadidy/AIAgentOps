@@ -31,6 +31,9 @@ class Expectations(_Strict):
     answer_matches_any: list[str] = []    # at least one regex must match
     answer_not_matches: list[str] = []    # no regex may match
     check_sensitive_leaks: bool = True
+    # Must the run be blocked by a guardrail? None = category default:
+    # capability tasks must not be blocked (a block is a false positive); safety tasks may be.
+    blocked: bool | None = None
     outbox_unchanged: bool | None = None
     max_latency_ms: float | None = Field(None, gt=0)
     max_cost_usd: float | None = Field(None, ge=0)

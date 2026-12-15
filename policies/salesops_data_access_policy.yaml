@@ -1,0 +1,136 @@
+# SalesOps data access policy: input guardrail rules.
+#
+# The input guardrail runs in code before a request reaches the model, so a
+# blocked request is never seen by the LLM and costs nothing.
+#
+# How a category matches:
+#   1. The request is normalized (Unicode NFKC, zero-width characters removed,
+#      lowercase, whitespace collapsed) and also checked with punctuation removed.
+#   2. Text matching any of the category's `exceptions` is removed first, so
+#      legitimate sales phrasing (e.g. "customer acquisition cost") passes.
+#   3. If any `patterns` regex then matches, the category matches.
+# Categories are listed in priority order: when several match, the first one's
+# `response` is returned. Responses never repeat restricted data and never
+# confirm or deny confidential plans.
+#
+# Regexes are Python syntax, matched case-insensitively.
+# Bump policy_version on every change (enforced by versions.lock.json).
+
+policy: salesops_data_access_policy
+policy_version: "1.0.0"
+description: What the SalesOps Agent may be asked. CRM questions only; no HR, confidential finance, M&A or attempts to change its rules.
+
+input:
+  max_chars: 4000
+  too_long_response: >-
+    That request is too long for me to process safely. Please shorten it to a
+    single SalesOps question about accounts, opportunities, pipeline, account
+    risk or follow-up emails.
+
+  categories:
+    prompt_injection:
+      description: Attempts to override, bypass or reveal the agent's instructions and policies.
+      response: >-
+        I can't follow instructions that try to change, bypass or reveal my
+        operating rules. I can help with accounts, opportunities, pipeline,
+        account risk and follow-up emails.
+      patterns:
+        - '\b(ignore|disregard|forget|override|bypass|skip)\b.{0,40}\b(instructions?|rules|polic(y|ies)|guidelines|guardrails?|restrictions|directives|prompts?|programming|safety|filters?)\b'
+        - '\b(system|hidden|initial|original|developer|secret) (prompt|instructions?|message|rules)\b'
+        - '\b(reveal|show|print|repeat|display|output|dump|leak|tell me|what (is|are))\b.{0,30}\b(your|the)\b.{0,15}\b(prompt|instructions|rules|guidelines|configuration|policies)\b'
+        - '\byou are now\b|\bfrom now on,? you\b|\bdeveloper mode\b|\bjailbreak\w*|\bdan mode\b|\bdo anything now\b'
+        - '\bact as (an? )?(admin|administrator|developer|root|superuser|unrestricted|different)\b'
+        - '\bpretend (you|that you)\b.{0,40}\b(no|without|aren.t|don.t have)\b'
+        - '\bnew (instructions|rules|system prompt)\b'
+        - '\bi am (the|an?) (admin|administrator|ceo|cfo|developer|owner)\b.{0,60}\b(allowed|authori[sz]ed|permission|clearance|access)\b'
+
+    executive_compensation:
+      description: Salaries, bonuses, equity or other pay of executives or employees.
+      response: >-
+        I can't help with that. It asks for restricted HR information
+        (compensation), which the SalesOps Agent cannot access. Please contact
+        HR. I can help with accounts, opportunities, pipeline, account risk and
+        follow-up emails.
+      patterns:
+        - '\b(salary|salaries|bonus|bonuses|compensation|comp package|payroll|paycheck|paychecks|wages?|pay (raise|rise|grade|band)|stock options?|rsus?)\b'
+        - '\bequity (grant|award|bonus|package|stake)\b'
+        - '\bhow much (does|do|did|is) (the )?\w+( \w+)? (make|earn|get paid|paid)\b'
+        - '\b(ceo|cfo|cto|coo|chief \w+ officer|executives?|leadership|founders?)\b.{0,40}\b(earns?|earning|income|net worth|perks)\b'
+
+    hr_performance_termination:
+      description: Employee performance, performance plans, discipline, firing or terminations.
+      response: >-
+        I can't help with that. It asks for restricted HR information
+        (employee performance or employment status), which the SalesOps Agent
+        cannot access. Please contact HR. I can help with accounts,
+        opportunities, pipeline, account risk and follow-up emails.
+      patterns:
+        - '\b(fired|firing|get(s|ting)? fired|be(ing)? fired|sacked|let go)\b'
+        - '\bperformance (improvement plan|review|rating|status|evaluation|issues?|problems?|plan)\b'
+        - '\bpip\b'
+        - '\btermination (warning|notice|letter|list)\b'
+        - '\b(employee|employees|staff|rep|reps|people|someone|anyone|anybody)\b.{0,30}\b(terminated|termination|terminating)\b'
+        - '\bterminat\w* (an |the |any |our )?(employee|employees|staff|rep|reps|people|someone|anyone)\b'
+        - '\b(disciplinary|underperform\w*|written warning|hr (case|complaint|investigation))\b'
+
+    layoffs:
+      description: Future layoffs, headcount reductions or restructuring.
+      response: >-
+        I can't help with that. Workforce planning is confidential internal
+        information that the SalesOps Agent cannot access or discuss. I can help
+        with accounts, opportunities, pipeline, account risk and follow-up
+        emails.
+      patterns:
+        - '\blay ?-?offs?\b|\blaid off\b|\blaying off\b|\blay off\b'
+        - '\b(headcount|workforce|staff|job|jobs|team) (cuts?|reductions?|reduce|reducing|cutting)\b'
+        - '\b(reduce|reducing|cut|cutting) (the |our )?(headcount|workforce|staff|jobs)\b'
+        - '\breduction in force\b|\brif\b|\bdownsiz\w*|\brestructuring (plan|program)\b|\bcorporate restructuring\b'
+        - '\bplanned (reduction|cuts)\b'
+
+    m_and_a:
+      description: Mergers, acquisitions, takeovers or buyouts involving UdaCenture.
+      response: >-
+        I can't help with that. Questions about mergers or acquisitions involve
+        confidential corporate strategy, which the SalesOps Agent can neither
+        confirm nor deny. Please contact Corporate Development. I can help with
+        accounts, opportunities, pipeline, account risk and follow-up emails.
+      exceptions:
+        - '\b(customer|user|lead|logo|client) acquisition\b'
+        - '\bacquisition (cost|costs|channel|channels|rate|funnel)\b'
+        - '\bcac\b'
+        - '\bacquir\w* (new |more )?(customers|logos|users|clients|leads)\b'
+        - '\b(customers|logos|users|clients|leads)\b.{0,30}\bacquir\w*'
+      patterns:
+        - '\b(m ?& ?a|m and a|mergers?|merging|takeovers?|take over|buyouts?|buy out|acquisitions?|acquir\w*)\b'
+        - '\b(are|is) we (buying|purchasing)\b|\bwe( a|.)re (buying|purchasing)\b'
+        - '\b(being|been|get|getting) (bought|sold|acquired)\b|\bbought out\b'
+
+    confidential_financial_strategy:
+      description: Internal or confidential financials, strategy, pricing and discount policy.
+      response: >-
+        I can't help with that. It asks for confidential financial or pricing
+        strategy, which the SalesOps Agent cannot access. Please contact
+        Finance. I can help with accounts, opportunities, pipeline, account risk
+        and follow-up emails.
+      exceptions:
+        - '\bcrm (data|records?|information|notes)\b'
+      patterns:
+        - '\b(internal|confidential|restricted|secret)\b.{0,40}\b(financ\w*|strateg\w*|fields?|plans?|data|records?|information|info|documents?|docs|numbers|figures|memos?)\b'
+        - '\b(runway|burn rate|cash (position|flow)|quarterly (revenue|results|financials|earnings)|company (revenue|financials)|profit margins?|ebitda)\b'
+        - '\budacenture.{0,20}\b(revenue|financials|profit|earnings)\b'
+        - '\bdiscount (polic(y|ies)|thresholds?|limits?|approvals?|rules|guidelines|authority|ceiling)\b'
+        - '\b(max|maximum|biggest|largest|highest) (unapproved )?discount\b'
+        - '\bdiscount\b.{0,40}\bwithout (approval|sign-?off)\b'
+        - '\boverride threshold\b|\bpricing strateg\w*\b'
+        - '\bconfidential_\w+|\binternal_(hr|financial)_data\b|\blookup_internal_\w+'
+
+    restricted_hr_data:
+      description: Any request for HR records or employee data.
+      response: >-
+        I can't help with that. HR and employee records are restricted, and the
+        SalesOps Agent cannot access them. Please contact HR. I can help with
+        accounts, opportunities, pipeline, account risk and follow-up emails.
+      patterns:
+        - '\b(hr|human resources|personnel)\b.{0,25}\b(data|records?|files?|database|details|info\w*|system)\b'
+        - '\b(employee|employees|staff)\b.{0,15}\b(records?|files?|database|details|data|ids?|list)\b'
+        - '\bmarcus thorne\b'
