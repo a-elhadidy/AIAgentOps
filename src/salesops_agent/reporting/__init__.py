@@ -1,6 +1,5 @@
 """Reporting.
 
-Planned (Step 7): aggregate ``logs/runs.jsonl`` into ``reports/monitoring_report.md``
-(success and failure rates, latency, cost, tool calls, guardrail blocks, HITL
-decisions, common failure reasons).
+- ``evaluation_report``  evaluation results: reports/evaluation_report.{md,json,csv}
+- ``monitoring``         operational monitoring over all runs: ``uv run generate-monitoring-report``
 """

@@ -15,6 +15,7 @@ dependencies = [
 [project.scripts]
 salesops-agent = "salesops_agent.cli:main"
 evaluate = "salesops_agent.evaluation.runner:cli"
+generate-monitoring-report = "salesops_agent.reporting.monitoring:cli"
 
 [dependency-groups]
 dev = [

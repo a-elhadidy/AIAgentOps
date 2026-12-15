@@ -43,6 +43,11 @@ class SandboxSettings(_Strict):
     max_output_chars: int = Field(20_000, gt=0)
 
 
+class MonitoringSettings(_Strict):
+    # Alert thresholds for the monitoring report. A metric outside its threshold is flagged as a breach.
+    thresholds: dict[str, float] = {}
+
+
 class PromptRef(_Strict):
     name: str
     version: str
@@ -83,6 +88,7 @@ class Settings(_Strict):
     tools: ToolSettings
     guardrails: GuardrailSettings
     sandbox: SandboxSettings = SandboxSettings()
+    monitoring: MonitoringSettings = MonitoringSettings()
     data: DataSettings
     paths: PathSettings
     pricing: dict[str, ModelPricing] = {}
