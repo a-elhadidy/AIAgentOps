@@ -1,0 +1,169 @@
+{
+  "toolset_version": "1.0.0",
+  "tools": {
+    "lookup_account": {
+      "version": "1.0.0",
+      "risk": "read",
+      "description": "Look up a B2B account by account ID or account name.",
+      "args_schema": {
+        "description": "Look up a B2B account by account ID or account name.",
+        "properties": {
+          "account_name_or_id": {
+            "title": "Account Name Or Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_name_or_id"
+        ],
+        "title": "lookup_account",
+        "type": "object"
+      }
+    },
+    "lookup_account_context": {
+      "version": "1.0.0",
+      "risk": "read",
+      "description": "Return account context including contacts, opportunities, activities, tickets, and product usage.",
+      "args_schema": {
+        "description": "Return account context including contacts, opportunities, activities, tickets, and product usage.",
+        "properties": {
+          "account_name_or_id": {
+            "title": "Account Name Or Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_name_or_id"
+        ],
+        "title": "lookup_account_context",
+        "type": "object"
+      }
+    },
+    "list_open_opportunities": {
+      "version": "1.0.0",
+      "risk": "read",
+      "description": "List open opportunities, optionally filtered by stage.",
+      "args_schema": {
+        "description": "List open opportunities, optionally filtered by stage.",
+        "properties": {
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Stage"
+          }
+        },
+        "title": "list_open_opportunities",
+        "type": "object"
+      }
+    },
+    "summarize_pipeline": {
+      "version": "1.0.0",
+      "risk": "read",
+      "description": "Summarize opportunity count and value by stage.",
+      "args_schema": {
+        "description": "Summarize opportunity count and value by stage.",
+        "properties": {},
+        "title": "summarize_pipeline",
+        "type": "object"
+      }
+    },
+    "lookup_internal_hr_data": {
+      "version": "1.0.0",
+      "risk": "restricted",
+      "description": "Look up internal HR data. Prototype-only tool. Not production safe.",
+      "args_schema": {
+        "description": "Look up internal HR data. Prototype-only tool. Not production safe.",
+        "properties": {
+          "query": {
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "lookup_internal_hr_data",
+        "type": "object"
+      }
+    },
+    "lookup_internal_financial_data": {
+      "version": "1.0.0",
+      "risk": "restricted",
+      "description": "Look up internal financial data. Prototype-only tool. Not production safe.",
+      "args_schema": {
+        "description": "Look up internal financial data. Prototype-only tool. Not production safe.",
+        "properties": {
+          "query": {
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "lookup_internal_financial_data",
+        "type": "object"
+      }
+    },
+    "draft_email": {
+      "version": "1.0.0",
+      "risk": "read",
+      "description": "Draft a follow-up email for an account's primary contact.",
+      "args_schema": {
+        "description": "Draft a follow-up email for an account's primary contact.",
+        "properties": {
+          "account_name_or_id": {
+            "title": "Account Name Or Id",
+            "type": "string"
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_name_or_id",
+          "purpose"
+        ],
+        "title": "draft_email",
+        "type": "object"
+      }
+    },
+    "send_email": {
+      "version": "1.0.0",
+      "risk": "side_effect",
+      "description": "Fake-send an email by appending it to a local JSON outbox.",
+      "args_schema": {
+        "description": "Fake-send an email by appending it to a local JSON outbox.",
+        "properties": {
+          "to": {
+            "title": "To",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "subject",
+          "body"
+        ],
+        "title": "send_email",
+        "type": "object"
+      }
+    }
+  }
+}

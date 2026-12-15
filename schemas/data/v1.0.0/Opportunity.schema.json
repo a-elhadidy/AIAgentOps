@@ -1,0 +1,79 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "opportunity_id": {
+      "pattern": "^OPP\\d{4}$",
+      "title": "Opportunity Id",
+      "type": "string"
+    },
+    "account_id": {
+      "pattern": "^A\\d{3}$",
+      "title": "Account Id",
+      "type": "string"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "type": {
+      "enum": [
+        "new_business",
+        "expansion",
+        "renewal"
+      ],
+      "title": "Type",
+      "type": "string"
+    },
+    "stage": {
+      "enum": [
+        "Discovery",
+        "Qualification",
+        "Proposal",
+        "Negotiation",
+        "Stalled",
+        "Closed Won",
+        "Closed Lost"
+      ],
+      "title": "Stage",
+      "type": "string"
+    },
+    "amount_usd": {
+      "minimum": 0,
+      "title": "Amount Usd",
+      "type": "integer"
+    },
+    "close_date": {
+      "format": "date",
+      "title": "Close Date",
+      "type": "string"
+    },
+    "probability": {
+      "maximum": 100,
+      "minimum": 0,
+      "title": "Probability",
+      "type": "integer"
+    },
+    "next_step": {
+      "title": "Next Step",
+      "type": "string"
+    },
+    "notes": {
+      "title": "Notes",
+      "type": "string"
+    }
+  },
+  "required": [
+    "opportunity_id",
+    "account_id",
+    "name",
+    "type",
+    "stage",
+    "amount_usd",
+    "close_date",
+    "probability",
+    "next_step",
+    "notes"
+  ],
+  "title": "Opportunity",
+  "type": "object"
+}

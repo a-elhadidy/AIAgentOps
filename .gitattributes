@@ -1,0 +1,3 @@
+# Keep LF line endings on every platform, so content fingerprints in
+# versions.lock.json are identical on Windows, macOS and Linux.
+* text=auto eol=lf

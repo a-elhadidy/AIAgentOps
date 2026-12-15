@@ -3,6 +3,8 @@
 Commands:
     ask "<question>"   run the agent once and print the answer
     info               show versions, enabled tools and data counts (no LLM call)
+    versions           check versioned artifacts against versions.lock.json
+                       (--update re-locks after a version bump and exports schemas/)
 """
 
 from __future__ import annotations
@@ -29,6 +31,11 @@ def _build_parser() -> argparse.ArgumentParser:
     ask.add_argument("--json", action="store_true", help="Print the full run result as JSON")
 
     sub.add_parser("info", help="Show versions, enabled tools and data counts")
+
+    versions = sub.add_parser("versions", help="Check prompts, tools, schemas and config against versions.lock.json")
+    mode = versions.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="Exit 1 if anything is unversioned or not locked (default)")
+    mode.add_argument("--update", action="store_true", help="Re-lock after version bumps and export JSON schemas")
     return parser
 
 
@@ -68,9 +75,43 @@ def _cmd_info(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_versions(args: argparse.Namespace) -> int:
+    from . import versioning
+
+    settings = load_settings(args.config)
+    current = versioning.build_manifest(settings)
+    problems = versioning.check_lock(current, versioning.read_lock(settings))
+
+    width = max(len(k) for k in current)
+    for key, art in current.items():
+        print(f"{key:<{width}}  {art.version:<8}  {art.sha256[:12]}")
+    print()
+
+    if args.update:
+        blocking = [p for p in problems if p.blocks_update]
+        if blocking:
+            for p in blocking:
+                print(f"REFUSED  {p.message}", file=sys.stderr)
+            print("Bump the version of each artifact above, then run --update again.", file=sys.stderr)
+            return 1
+        lock = versioning.write_lock(settings, current)
+        exported = versioning.export_schemas(settings)
+        print(f"Locked {len(current)} artifacts in {lock.name}; exported {len(exported)} schema files to schemas/.")
+        return 0
+
+    for p in problems:
+        print(f"{p.kind.upper():<30} {p.message}", file=sys.stderr)
+    if problems:
+        print("\nRun `uv run salesops-agent versions --update` once every changed artifact has a new version.",
+              file=sys.stderr)
+        return 1
+    print("All versioned artifacts match versions.lock.json.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
-    handlers = {"ask": _cmd_ask, "info": _cmd_info}
+    handlers = {"ask": _cmd_ask, "info": _cmd_info, "versions": _cmd_versions}
     try:
         return handlers[args.command](args)
     except (ConfigError, PromptError, DataError, ToolConfigError) as exc:

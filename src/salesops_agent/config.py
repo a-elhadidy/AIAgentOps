@@ -142,7 +142,8 @@ def load_settings(config_path: str | Path | None = None) -> Settings:
 
     settings.root = root
     settings.config_path = path
-    settings.config_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+    # Hash with normalized line endings, so the fingerprint is the same on every OS.
+    settings.config_sha256 = hashlib.sha256(raw_bytes.replace(b"\r\n", b"\n")).hexdigest()
 
     # Project .env first, then any .env found walking up from the working directory.
     load_dotenv(root / ".env", override=False)

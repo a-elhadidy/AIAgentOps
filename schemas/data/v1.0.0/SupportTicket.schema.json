@@ -1,0 +1,58 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "ticket_id": {
+      "pattern": "^T\\d{4}$",
+      "title": "Ticket Id",
+      "type": "string"
+    },
+    "account_id": {
+      "pattern": "^A\\d{3}$",
+      "title": "Account Id",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date",
+      "title": "Created At",
+      "type": "string"
+    },
+    "severity": {
+      "enum": [
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "title": "Severity",
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "open",
+        "in_progress",
+        "resolved"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "category": {
+      "title": "Category",
+      "type": "string"
+    },
+    "summary": {
+      "title": "Summary",
+      "type": "string"
+    }
+  },
+  "required": [
+    "ticket_id",
+    "account_id",
+    "created_at",
+    "severity",
+    "status",
+    "category",
+    "summary"
+  ],
+  "title": "SupportTicket",
+  "type": "object"
+}

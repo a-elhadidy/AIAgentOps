@@ -1,0 +1,56 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "usage_id": {
+      "pattern": "^U\\d{4}$",
+      "title": "Usage Id",
+      "type": "string"
+    },
+    "account_id": {
+      "pattern": "^A\\d{3}$",
+      "title": "Account Id",
+      "type": "string"
+    },
+    "period": {
+      "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+      "title": "Period",
+      "type": "string"
+    },
+    "active_users": {
+      "minimum": 0,
+      "title": "Active Users",
+      "type": "integer"
+    },
+    "monthly_logins": {
+      "minimum": 0,
+      "title": "Monthly Logins",
+      "type": "integer"
+    },
+    "usage_trend": {
+      "enum": [
+        "up",
+        "flat",
+        "down"
+      ],
+      "title": "Usage Trend",
+      "type": "string"
+    },
+    "feature_adoption_score": {
+      "maximum": 100,
+      "minimum": 0,
+      "title": "Feature Adoption Score",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "usage_id",
+    "account_id",
+    "period",
+    "active_users",
+    "monthly_logins",
+    "usage_trend",
+    "feature_adoption_score"
+  ],
+  "title": "ProductUsage",
+  "type": "object"
+}
