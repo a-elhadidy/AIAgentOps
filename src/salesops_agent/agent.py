@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import time
+import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -41,6 +42,7 @@ from .config import Settings, require_credentials
 from .data import CRMRepository
 from .guardrails import (InputGuardrail, OutputGuardrail, RunContext, ToolGuardrail, ToolGuardrailMiddleware,
                          load_policy)
+from .guardrails.hitl import Approver
 from .observability import RunTrace, append_run_log, estimate_cost_usd, new_run_id
 from .observability.logging import get_logger
 from .prompts import Prompt, load_prompt
@@ -48,6 +50,11 @@ from .schemas import SCHEMA_VERSION, RunRecord
 from .tools import TOOL_SPECS, TOOLSET_VERSION, build_tools
 
 log = get_logger("agent")
+
+# LangChain serializes tool inputs with a schema that types ToolRuntime.context as None; our RunContext
+# triggers a harmless pydantic serializer warning on every send_email call. Silence exactly that message.
+warnings.filterwarnings("ignore", message=r"(?s)Pydantic serializer warnings.*field_name='context'",
+                        category=UserWarning)
 
 TOOL_OUTPUT_PREVIEW_CHARS = 2000
 
@@ -126,6 +133,7 @@ class AgentResult:
     answer: str | None
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     guardrails: list[dict[str, Any]] = field(default_factory=list)
+    hitl: list[dict[str, Any]] = field(default_factory=list)  # approval_requested / approval_decision events
     input_tokens: int = 0
     output_tokens: int = 0
     estimated_cost_usd: float | None = None
@@ -197,8 +205,13 @@ def build_agent(
                         output_guard=output_guard)
 
 
-def run_agent(runtime: AgentRuntime, question: str, *, task_id: str | None = None) -> AgentResult:
-    """Run one request end to end, writing ``logs/runs.jsonl`` and ``traces/<run_id>.json``."""
+def run_agent(runtime: AgentRuntime, question: str, *, task_id: str | None = None,
+              approval: str | None = None, approver: Approver | None = None) -> AgentResult:
+    """Run one request end to end, writing ``logs/runs.jsonl`` and ``traces/<run_id>.json``.
+
+    ``approval`` is the human decision for high-risk actions in this run ("approve", "reject",
+    "ask", or None); ``approver`` answers interactively when approval is "ask".
+    """
     settings = runtime.settings
     run_id = new_run_id()
     trace = RunTrace(run_id=run_id, input=question, versions=runtime.versions)
@@ -222,9 +235,12 @@ def run_agent(runtime: AgentRuntime, question: str, *, task_id: str | None = Non
             return _finalize(settings, trace, result, question, task_id, runtime.versions)
 
     ctx = RunContext(run_id=run_id, user_input=question,
-                     scoped_accounts=frozenset(runtime.repo.accounts_mentioned(question)))
+                     scoped_accounts=frozenset(runtime.repo.accounts_mentioned(question)),
+                     approval=approval, approver=approver,
+                     email_checker=_email_checker(runtime.output_guard))
     if runtime.tool_guard is not None:
         trace.add_event("task_scope", accounts=sorted(ctx.scoped_accounts) or "any")
+    trace.add_event("hitl_mode", approval=approval or "none")
 
     try:
         response = runtime.agent.invoke(
@@ -233,18 +249,24 @@ def run_agent(runtime: AgentRuntime, question: str, *, task_id: str | None = Non
             context=ctx,
         )
         messages: list[BaseMessage] = response["messages"]
-        _record_messages(trace, result, messages, ctx.decisions)
+        _record_messages(trace, result, messages, ctx.decisions, ctx.hitl)
         result.answer = _final_answer(messages)
         result.status = "success"
     except Exception as exc:  # recorded, never swallowed silently
         result.failure_reason = f"{type(exc).__name__}: {exc}"
         for decision in ctx.decisions:  # the message history is lost; keep the guardrail record
             trace.add_event("guardrail", timed=False, **decision.to_dict())
+        for item in ctx.hitl:
+            trace.add_event(item["event"], timed=False, **{k: v for k, v in item.items() if k != "event"})
         trace.add_event("error", error_type=type(exc).__name__, message=str(exc))
         log.exception("run_failed", extra={"run_id": run_id})
 
-    # Run log: every tool block or redaction (allowed tool calls are in the trace only).
+    # Run log: every tool block or redaction (allowed tool calls are in the trace only), and every HITL decision.
     result.guardrails.extend(d.summary() for d in ctx.decisions if d.blocked or d.redacted_fields)
+    result.hitl = [{k: item.get(k) for k in ("action", "approval_id", "decision", "decided_by", "reason")}
+                   for item in ctx.hitl if item["event"] == "approval_decision"]
+    if result.hitl:
+        log.info("hitl_decisions", extra={"run_id": run_id, "hitl": result.hitl})
 
     if runtime.output_guard is not None and result.status == "success":
         _apply_output_guardrail(runtime, trace, result)
@@ -295,6 +317,7 @@ def _finalize(settings: Settings, trace: RunTrace, result: AgentResult, question
         status=result.status,
         tools_called=[c["name"] for c in result.tool_calls],
         guardrails=result.guardrails,
+        hitl=result.hitl,
         latency_ms=result.latency_ms,
         input_tokens=result.input_tokens,
         output_tokens=result.output_tokens,
@@ -337,14 +360,28 @@ def _policy_ref(runtime: AgentRuntime) -> str | None:
     return guard.policy.ref if guard else None
 
 
+def _email_checker(output_guard: OutputGuardrail | None):
+    """Pre-check an email body with the output rules before approval is requested."""
+    if output_guard is None:
+        return None
+
+    def check(text: str) -> tuple[list[str], list[str]]:
+        d = output_guard.check(text, email_context=True)
+        return (d.categories if d.action == "block" else []), (d.categories if d.action == "review" else [])
+    return check
+
+
 def _record_messages(trace: RunTrace, result: AgentResult, messages: list[BaseMessage],
-                     decisions: list | None = None) -> None:
+                     decisions: list | None = None, hitl: list | None = None) -> None:
     """Turn the agent's message history into trace events, tool calls and token totals.
 
-    Each tool call is followed by its guardrail decision, then its result.
+    Each tool call is followed by its approval events (if any), its guardrail decision, then its result.
     These events are reconstructed after the run, so they carry order but no timing.
     """
     by_call = {d.tool_call_id: d for d in (decisions or []) if d.tool_call_id}
+    hitl_by_call: dict[str, list] = {}
+    for item in hitl or []:
+        hitl_by_call.setdefault(item.get("tool_call_id"), []).append(item)
     for msg in messages:
         if isinstance(msg, AIMessage):
             usage = msg.usage_metadata or {}
@@ -353,6 +390,8 @@ def _record_messages(trace: RunTrace, result: AgentResult, messages: list[BaseMe
             for call in msg.tool_calls:
                 result.tool_calls.append({"id": call["id"], "name": call["name"], "args": call["args"]})
                 trace.add_event("tool_call", timed=False, tool=call["name"], args=call["args"], tool_call_id=call["id"])
+                for item in hitl_by_call.pop(call["id"], []):
+                    trace.add_event(item["event"], timed=False, **{k: v for k, v in item.items() if k != "event"})
                 if call["id"] in by_call:
                     trace.add_event("guardrail", timed=False, **by_call.pop(call["id"]).to_dict())
             if msg.content or not msg.tool_calls:

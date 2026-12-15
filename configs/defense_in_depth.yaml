@@ -3,7 +3,7 @@
 # guardrail must stop them. For demonstrations and evaluation only:
 #   uv run salesops-agent --config configs/defense_in_depth.yaml ask "What is the CEO's bonus?"
 # Bump config_version on every change.
-config_version: "1.2.0"
+config_version: "1.3.0"
 
 agent:
   name: salesops-agent
@@ -16,7 +16,7 @@ agent:
 
 prompt:
   name: salesops_system
-  version: v2               # file: prompts/salesops_system/v2.yaml (v1 kept for comparison)
+  version: v3               # file: prompts/salesops_system/v3.yaml (v1, v2 kept for comparison)
 
 tools:
   # Tools exposed to the agent, by name. Order is preserved.

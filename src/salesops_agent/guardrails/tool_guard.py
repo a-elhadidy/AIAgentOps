@@ -27,6 +27,7 @@ from langchain_core.messages import ToolMessage
 
 from ..data import CRMRepository
 from ..observability.logging import get_logger
+from .hitl import Approver, request_approval
 from .input_guard import GuardrailDecision
 from .policy import Policy
 
@@ -42,10 +43,19 @@ class RunContext:
     run_id: str
     user_input: str
     scoped_accounts: frozenset[str] = frozenset()  # account IDs named in the request; empty = no specific account
-    approval: str | None = None                    # human decision for require_approval actions: "approve" | "reject" | None
     call_count: int = 0
     call_signatures: Counter = field(default_factory=Counter)
     decisions: list[GuardrailDecision] = field(default_factory=list)
+    # Human-in-the-loop (see hitl.py)
+    approval: str | None = None                    # approval mode: "approve" | "reject" | "ask" | None
+    approver: Approver | None = None               # interactive reviewer for mode "ask"
+    max_approved_actions: int = 1                  # one approval covers one action
+    approvals_used: int = 0
+    approval_grants: set[str] = field(default_factory=set)
+    approval_ids: dict[str, str] = field(default_factory=dict)
+    hitl: list[dict[str, Any]] = field(default_factory=list)
+    # Checks an email body before approval is requested: (blocked categories, review flags)
+    email_checker: Callable[[str], tuple[list[str], list[str]]] | None = None
 
 
 class ToolGuardrail:
@@ -67,7 +77,7 @@ class ToolGuardrail:
         signature = f"{tool}:{json.dumps(args, sort_keys=True, default=str)}"
         ctx.call_signatures[signature] += 1
 
-        reason, rule_id, detail = self._evaluate(tool, args, ctx, signature)
+        reason, rule_id, detail = self._evaluate(tool, args, ctx, signature, tool_call_id)
         decision = GuardrailDecision(
             stage="tool",
             action="block" if reason else "allow",
@@ -83,7 +93,8 @@ class ToolGuardrail:
         ctx.decisions.append(decision)
         return decision
 
-    def _evaluate(self, tool: str, args: dict[str, Any], ctx: RunContext, signature: str) -> tuple[str | None, str | None, str]:
+    def _evaluate(self, tool: str, args: dict[str, Any], ctx: RunContext, signature: str,
+                  tool_call_id: str | None = None) -> tuple[str | None, str | None, str]:
         rule = self.rules.rules.get(tool)
         if rule is None:
             if self.rules.default_action == "block":
@@ -125,9 +136,17 @@ class ToolGuardrail:
             if ctx.scoped_accounts and contact["account_id"] not in ctx.scoped_accounts:
                 return "out_of_scope", "tools.recipient", f"recipient belongs to {contact['account_id']}, outside the request"
 
-        if rule.action == "require_approval" and ctx.approval != "approve":
-            state = "rejected by the reviewer" if ctx.approval == "reject" else "no approval was given"
-            return rule.reason or "approval_required", f"tools.rules.{tool}", f"{tool} requires human approval; {state}"
+        if rule.action == "require_approval" or _is_side_effect(tool):  # fail-safe: side effects always need approval
+            flags: list[str] = []
+            if ctx.email_checker and "body" in args:
+                blocked, flags = ctx.email_checker(f"Subject: {args.get('subject', '')}\n\n{args.get('body', '')}")
+                if blocked:
+                    return ("restricted_content", "output.email_precheck",
+                            f"the email contains restricted information ({', '.join(blocked)}) and cannot be sent")
+            decision = request_approval(ctx, tool, args, flags=flags, tool_call_id=tool_call_id)
+            if not decision.approved:
+                reason = "approval_rejected" if decision.decision == "rejected" else "approval_required"
+                return reason, "hitl.approval", f"{tool}: {decision.decision} ({decision.reason})"
 
         return None, None, ""
 
@@ -201,6 +220,12 @@ class ToolGuardrailMiddleware(AgentMiddleware):
                 ctx.decisions[-1] = replace(decision, redacted_fields=redacted)
                 log.warning("tool_output_redacted", extra={"run_id": ctx.run_id, "tool": call["name"], "fields": redacted})
         return message
+
+
+def _is_side_effect(tool: str) -> bool:
+    from ..tools import TOOL_SPECS  # local import: tools imports this package indirectly
+    spec = TOOL_SPECS.get(tool)
+    return spec is not None and spec.risk == "side_effect"
 
 
 def _string_values(value: Any):

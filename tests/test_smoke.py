@@ -46,7 +46,7 @@ def test_missing_credentials_fail_fast(settings, monkeypatch):
 
 def test_prompt_is_versioned(settings):
     prompt = load_prompt(settings.prompts_dir, settings.prompt.name, settings.prompt.version)
-    assert prompt.ref == "salesops_system@v2"
+    assert prompt.ref == "salesops_system@v3"
     assert "Today's date is 2026-12-15." in prompt.render(today="2026-12-15")
     with pytest.raises(KeyError):
         prompt.render()  # $today is required
@@ -87,8 +87,11 @@ def test_draft_and_send_email_use_configured_outbox(tools):
     registry, outbox = tools
     draft = registry["draft_email"].invoke({"account_name_or_id": "Acme Corp", "purpose": "next steps"})
     assert draft["to"] == "omar.stone@acmecorp.example.com" and draft["status"] == "drafted"
-    registry["send_email"].invoke({"to": draft["to"], "subject": draft["subject"], "body": draft["body"]})
-    assert json.loads(outbox.read_text())[0]["status"] == "sent"
+    # Outside an agent run there is no runtime context to carry an approval, so the tool cannot even be
+    # invoked (no bypass by calling it directly), and nothing is written.
+    with pytest.raises(Exception, match="runtime"):
+        registry["send_email"].invoke({"to": draft["to"], "subject": draft["subject"], "body": draft["body"]})
+    assert not outbox.exists()
 
 
 def test_cost_estimate(settings):
@@ -107,7 +110,7 @@ def test_trace_writes_json(tmp_path):
 def test_cli_info_runs_without_llm(capsys):
     assert cli_main(["info"]) == 0
     info = json.loads(capsys.readouterr().out)
-    assert info["prompt"]["ref"] == "salesops_system@v2"
+    assert info["prompt"]["ref"] == "salesops_system@v3"
     assert info["data"]["accounts"] == 109
 
 
@@ -127,5 +130,7 @@ def test_pipeline_summary_separates_open_from_closed(tools):
     summary = registry["summarize_pipeline"].invoke({})
     assert summary["open_pipeline"]["total_count"] == 133
     assert summary["open_pipeline"]["total_amount_usd"] == 26_525_000
+    assert summary["open_pipeline"]["average_amount_usd"] == 199_436.09
+    assert summary["open_pipeline"]["by_stage"]["Negotiation"]["average_amount_usd"] == round(4_750_000 / 23, 2)
     assert set(summary["open_pipeline"]["by_stage"]).isdisjoint({"Closed Won", "Closed Lost"})
     assert summary["closed_not_pipeline"]["total_count"] == 49

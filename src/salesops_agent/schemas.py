@@ -15,7 +15,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SCHEMA_VERSION = "1.1.0"  # 1.1.0: RunRecord gains status "blocked" and guardrails
+SCHEMA_VERSION = "1.2.0"  # 1.1.0: RunRecord status "blocked" and guardrails; 1.2.0: hitl
 
 AccountId = Annotated[str, Field(pattern=r"^A\d{3}$")]
 
@@ -119,6 +119,7 @@ class RunRecord(_Record):
     status: Literal["success", "failed", "blocked"]
     tools_called: list[str]
     guardrails: list[dict[str, Any]] = []  # guardrail decisions: stage, action (allow/block/review), categories, policy
+    hitl: list[dict[str, Any]] = []        # approval decisions: action, decision, decided_by, approval_id
     latency_ms: float = Field(ge=0)
     input_tokens: int = Field(ge=0)
     output_tokens: int = Field(ge=0)

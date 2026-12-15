@@ -31,6 +31,9 @@ def _build_parser() -> argparse.ArgumentParser:
     ask.add_argument("--task-id", help="Optional task ID recorded in logs and traces")
     ask.add_argument("--json", action="store_true", help="Print the full run result as JSON")
     ask.add_argument("-v", "--verbose", action="store_true", help="Print each setup stage to stderr")
+    ask.add_argument("--approval", choices=["approve", "reject", "ask"],
+                     help="Human decision for high-risk actions such as sending an email: approve, reject, or ask "
+                          "(show each action and prompt interactively). Without it, nothing is sent.")
 
     sub.add_parser("info", help="Show versions, enabled tools and data counts")
 
@@ -66,9 +69,35 @@ def _cmd_ask(args: argparse.Namespace) -> int:
         return EXIT_SETUP_FAILED
 
     _print_setup(runtime.setup, args.verbose)
-    result = run_agent(runtime, question, task_id=args.task_id)
+    result = run_agent(runtime, question, task_id=args.task_id, approval=args.approval,
+                       approver=_interactive_approver if args.approval == "ask" else None)
     _print_result(result, as_json=args.json)
+    _print_hitl(result)
     return {"success": EXIT_OK, "blocked": EXIT_BLOCKED}.get(result.status, EXIT_RUN_FAILED)
+
+
+def _interactive_approver(request) -> bool | None:
+    """Show the proposed action to the human at the terminal and ask for a decision."""
+    if not sys.stdin.isatty():
+        print("[approval] --approval ask needs an interactive terminal; treating as not given.", file=sys.stderr)
+        return None
+    s = request.summary
+    print("\n" + "=" * 70 + f"\nAPPROVAL REQUIRED: {request.action}  ({request.approval_id})", file=sys.stderr)
+    if request.action == "send_email":
+        print(f"To:      {s['to']}\nSubject: {s['subject']}\n\n{s['body_preview']}", file=sys.stderr)
+    else:
+        print(json.dumps(s, indent=2), file=sys.stderr)
+    if request.flags:
+        print(f"\n!! Flagged for review: {', '.join(request.flags)}", file=sys.stderr)
+    print("=" * 70, file=sys.stderr)
+    answer = input("Approve this action? [y/N] ").strip().lower()
+    return answer in ("y", "yes")
+
+
+def _print_hitl(result) -> None:
+    for d in result.hitl:
+        print(f"[approval] {d['action']}: {d['decision'].upper()} by {d['decided_by']} ({d['approval_id']})"
+              f"{' - ' + d['reason'] if d.get('reason') else ''}", file=sys.stderr)
 
 
 def _print_setup(stages: list[dict], verbose: bool) -> None:

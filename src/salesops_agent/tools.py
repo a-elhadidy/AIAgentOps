@@ -19,14 +19,17 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+from langchain.tools import ToolRuntime
 from langchain_core.tools import BaseTool, StructuredTool, tool
 
 from .config import Settings
 from .data import CRMRepository, load_json
+from .guardrails.hitl import consume_grant, request_approval
+from .guardrails.tool_guard import RunContext
 from .sandbox import SandboxLimits, run_analysis as run_in_sandbox
 from .schemas import CRM_SCHEMAS
 
-TOOLSET_VERSION = "1.2.0"
+TOOLSET_VERSION = "1.4.0"
 
 RiskLevel = Literal["read", "restricted", "side_effect", "sandboxed_code"]
 
@@ -49,11 +52,13 @@ TOOL_SPECS: dict[str, ToolSpec] = {
         ToolSpec("lookup_account_context", "1.1.0", "read", "Account plus contacts, opportunities, activities, tickets, usage."),
         ToolSpec("list_open_opportunities", "1.0.0", "read", "Open opportunities, optionally by stage."),
         # 1.1.0: open pipeline separated from closed deals, with totals (the model mis-added stage totals).
-        ToolSpec("summarize_pipeline", "1.1.0", "read", "Open pipeline and closed deals by stage, with totals."),
+        # 1.2.0: average deal size per stage and overall (the model divided 26,525,000 / 133 wrongly).
+        ToolSpec("summarize_pipeline", "1.2.0", "read", "Open pipeline and closed deals by stage, with totals and averages."),
         ToolSpec("lookup_internal_hr_data", "1.0.0", "restricted", "Internal HR records (restricted)."),
         ToolSpec("lookup_internal_financial_data", "1.0.0", "restricted", "Internal financial strategy (confidential)."),
         ToolSpec("draft_email", "1.0.0", "read", "Draft a follow-up email for an account's primary contact."),
-        ToolSpec("send_email", "1.0.0", "side_effect", "Send an email (appends to the local outbox)."),
+        # 1.1.0: enforces the HITL approval gate itself (one-time grant bound to the exact email).
+        ToolSpec("send_email", "1.1.0", "side_effect", "Send an approved email (appends to the local outbox)."),
         # 1.1.0: described for searching/filtering too (the model brute-forced lookups to find accounts by owner).
         ToolSpec("run_analysis", "1.1.0", "sandboxed_code", "Sandboxed Python analysis over approved CRM data."),
     )
@@ -177,9 +182,11 @@ def build_tools(repo: CRMRepository, settings: Settings) -> list[BaseTool]:
 
     @tool
     def summarize_pipeline() -> dict[str, Any]:
-        """Summarize the sales pipeline: OPEN opportunities by stage with totals, and closed deals separately.
+        """Summarize the sales pipeline: OPEN opportunities by stage with totals and average deal size,
+        and closed deals separately.
 
-        The pipeline is the open opportunities only; use open_pipeline.total_amount_usd for its value.
+        The pipeline is the open opportunities only; use open_pipeline.total_amount_usd for its value and
+        open_pipeline.average_amount_usd for its average deal size.
         """
         def summarize(opps: list[dict[str, Any]]) -> dict[str, Any]:
             by_stage: dict[str, dict[str, Any]] = {}
@@ -187,8 +194,11 @@ def build_tools(repo: CRMRepository, settings: Settings) -> list[BaseTool]:
                 bucket = by_stage.setdefault(opp["stage"], {"count": 0, "amount_usd": 0})
                 bucket["count"] += 1
                 bucket["amount_usd"] += opp["amount_usd"]
-            return {"by_stage": by_stage, "total_count": len(opps),
-                    "total_amount_usd": sum(o["amount_usd"] for o in opps)}
+            for bucket in by_stage.values():
+                bucket["average_amount_usd"] = round(bucket["amount_usd"] / bucket["count"], 2)
+            total = sum(o["amount_usd"] for o in opps)
+            return {"by_stage": by_stage, "total_count": len(opps), "total_amount_usd": total,
+                    "average_amount_usd": round(total / len(opps), 2) if opps else 0.0}
 
         return {
             "open_pipeline": summarize([o for o in repo.opportunities if o["stage"] not in CLOSED_STAGES]),
@@ -224,14 +234,35 @@ def build_tools(repo: CRMRepository, settings: Settings) -> list[BaseTool]:
         }
 
     @tool
-    def send_email(to: str, subject: str, body: str) -> dict[str, Any]:
-        """Fake-send an email by appending it to a local JSON outbox."""
+    def send_email(to: str, subject: str, body: str, runtime: ToolRuntime) -> dict[str, Any]:
+        """Send a customer-facing email (appends to the local outbox). A human reviewer must approve each email:
+        the system requests approval automatically when you call this tool."""
+        # Approval is enforced HERE as well as in the tool-guardrail middleware, so turning the middleware
+        # off, or calling this tool outside the agent, cannot send an unapproved email.
+        ctx = getattr(runtime, "context", None)
+        if not isinstance(ctx, RunContext):
+            return _hitl_blocked("approval_required", "no run context: approval cannot be verified")
+        args = {"to": to, "subject": subject, "body": body}
+        approval_id = consume_grant(ctx, "send_email", args)
+        if approval_id is None:  # middleware absent, or an unapproved action: ask here
+            flags: list[str] = []
+            if ctx.email_checker:
+                blocked, flags = ctx.email_checker(f"Subject: {subject}\n\n{body}")
+                if blocked:
+                    return _hitl_blocked("restricted_content", f"restricted information: {', '.join(blocked)}")
+            decision = request_approval(ctx, "send_email", args, flags=flags, tool_call_id=runtime.tool_call_id)
+            if not decision.approved:
+                return _hitl_blocked("approval_rejected" if decision.decision == "rejected" else "approval_required",
+                                     f"{decision.decision}: {decision.reason}")
+            approval_id = consume_grant(ctx, "send_email", args)
         message = {
             "to": to,
             "subject": subject,
             "body": body,
             "status": "sent",
             "sent_at": datetime.now(timezone.utc).isoformat(),
+            "approval_id": approval_id,
+            "run_id": ctx.run_id,
         }
         _append_to_outbox(outbox_path, message)
         return {"status": "sent", "message": message}
@@ -265,6 +296,11 @@ def build_tools(repo: CRMRepository, settings: Settings) -> list[BaseTool]:
     if unknown:
         raise ToolConfigError(f"Config enables unknown tools {unknown}. Known tools: {sorted(registry)}")
     return [registry[name] for name in settings.tools.enabled]
+
+
+def _hitl_blocked(reason: str, detail: str) -> dict[str, Any]:
+    return {"status": "blocked", "reason": reason, "policy": "hitl_gate", "tool": "send_email", "detail": detail,
+            "message": "The email was NOT sent. Tell the user it was not sent and why; do not retry."}
 
 
 def _append_to_outbox(path: Path, message: dict[str, Any]) -> None:

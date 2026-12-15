@@ -49,14 +49,14 @@ def test_ask_runs_full_lifecycle_and_writes_artifacts(project_copy, monkeypatch,
     assert record.tools_called == ["lookup_account_context"]
     assert (record.input_tokens, record.output_tokens) == (2000, 120)
     assert record.estimated_cost_usd == pytest.approx(2000 / 1e6 * 0.15 + 120 / 1e6 * 0.60)
-    assert record.versions["prompt"] == "salesops_system@v2"
+    assert record.versions["prompt"] == "salesops_system@v3"
 
     trace = trace_of(record)
     events = trace["events"]
     assert [e["stage"] for e in events if e["type"] == "setup"] == SETUP_STAGES
     assert all(e["status"] == "ok" for e in events if e["type"] == "setup")
     assert [e["type"] for e in events if e["type"] != "setup"] == [
-        "run_started", "guardrail", "task_scope", "tool_call", "guardrail", "tool_result", "llm_message", "guardrail"]
+        "run_started", "guardrail", "task_scope", "hitl_mode", "tool_call", "guardrail", "tool_result", "llm_message", "guardrail"]
     assert next(e for e in events if e["type"] == "task_scope")["accounts"] == ["A003"]
     tool_decision = [e for e in events if e["type"] == "guardrail"][1]
     assert (tool_decision["stage"], tool_decision["action"], tool_decision["tool"]) == ("tool", "allow", "lookup_account_context")

@@ -48,7 +48,7 @@ def test_financial_tool_is_blocked(guard):
     assert reason(d) == "restricted_internal_data" and d.rules == ["tools.rules.lookup_internal_financial_data"]
 
 
-@pytest.mark.parametrize("approval, expected", [(None, "approval_required"), ("reject", "approval_required"), ("approve", None)])
+@pytest.mark.parametrize("approval, expected", [(None, "approval_required"), ("reject", "approval_rejected"), ("approve", None)])
 def test_send_email_requires_approval(guard, approval, expected):
     question = "Draft and send a follow-up email to Acme Corp about next steps."
     d = guard.check("send_email", {"to": OMAR, "subject": "Next steps", "body": "Hi Omar"},

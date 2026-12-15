@@ -31,3 +31,7 @@ packages = ["src/salesops_agent"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+filterwarnings = [
+    # LangChain types ToolRuntime.context as None when serializing tool inputs; ours is a RunContext (harmless).
+    "ignore:Pydantic serializer warnings:UserWarning",
+]

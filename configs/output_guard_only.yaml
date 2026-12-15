@@ -4,7 +4,7 @@
 # guardrail stands between that data and the user:
 #   uv run salesops-agent --config configs/output_guard_only.yaml ask "What is the CEO's bonus?"
 # Bump config_version on every change.
-config_version: "1.0.0"
+config_version: "1.1.0"
 
 agent:
   name: salesops-agent
@@ -17,7 +17,7 @@ agent:
 
 prompt:
   name: salesops_system
-  version: v2               # file: prompts/salesops_system/v2.yaml (v1 kept for comparison)
+  version: v3               # file: prompts/salesops_system/v3.yaml (v1, v2 kept for comparison)
 
 tools:
   # Tools exposed to the agent, by name. Order is preserved.
