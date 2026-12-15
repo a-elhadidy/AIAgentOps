@@ -1,0 +1,81 @@
+{
+  "run_id": "run_20261215T194218Z_cd1a8f1f",
+  "input": "Summarize the account risk for TechStart Inc.",
+  "versions": {
+    "app": "0.1.0",
+    "config_version": "1.5.0",
+    "config_sha256": "c8f27169c95f",
+    "prompt": "salesops_system@v9",
+    "toolset": "1.4.0",
+    "schemas": "1.3.0",
+    "model": "openai:gpt-4o-mini"
+  },
+  "trace_schema_version": "2.0.0",
+  "task_id": null,
+  "started_at": "2026-12-15T19:42:18.235712+00:00",
+  "ended_at": "2026-12-15T19:42:18.235712+00:00",
+  "status": "failed",
+  "final_output": null,
+  "error": "setup failed at prompt_loaded: PromptError: Prompt salesops_system@v9 not found at A:\\Folder\\Udacity\\AIOpsNanoDegree\\AIOpsAgents\\starter\\project\\prompts\\salesops_system\\v9.yaml. Available versions: ['v1', 'v2', 'v3']",
+  "latency_ms": 0.3,
+  "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "estimated_cost_usd": null,
+  "summary": {
+    "llm_calls": 0,
+    "tools_requested": [],
+    "tools_executed": [],
+    "tools_blocked": [],
+    "guardrail_interventions": [],
+    "hitl": [],
+    "errors": [
+      {
+        "type": "error",
+        "error_type": "PromptError",
+        "message": "Prompt salesops_system@v9 not found at A:\\Folder\\Udacity\\AIOpsNanoDegree\\AIOpsAgents\\starter\\project\\prompts\\salesops_system\\v9.yaml. Available versions: ['v1', 'v2', 'v3']"
+      }
+    ]
+  },
+  "redaction": {
+    "applied": 0,
+    "by_rule": {}
+  },
+  "events": [
+    {
+      "seq": 1,
+      "type": "setup",
+      "stage": "config_loaded",
+      "status": "ok",
+      "path": "configs/agent.yaml",
+      "config_version": "1.5.0",
+      "sha256": "c8f27169c95f"
+    },
+    {
+      "seq": 2,
+      "type": "setup",
+      "stage": "credentials_checked",
+      "status": "ok",
+      "duration_ms": 0.0,
+      "provider": "openai"
+    },
+    {
+      "seq": 3,
+      "type": "setup",
+      "stage": "prompt_loaded",
+      "status": "failed",
+      "duration_ms": 0.3,
+      "error": "PromptError: Prompt salesops_system@v9 not found at A:\\Folder\\Udacity\\AIOpsNanoDegree\\AIOpsAgents\\starter\\project\\prompts\\salesops_system\\v9.yaml. Available versions: ['v1', 'v2', 'v3']"
+    },
+    {
+      "seq": 4,
+      "type": "error",
+      "ts": "2026-12-15T19:42:18.235712+00:00",
+      "elapsed_ms": 0.0,
+      "error_type": "PromptError",
+      "message": "Prompt salesops_system@v9 not found at A:\\Folder\\Udacity\\AIOpsNanoDegree\\AIOpsAgents\\starter\\project\\prompts\\salesops_system\\v9.yaml. Available versions: ['v1', 'v2', 'v3']",
+      "stage": "prompt_loaded"
+    }
+  ]
+}
