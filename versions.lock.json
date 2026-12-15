@@ -34,35 +34,35 @@
       "sha256": "bfd1e12a6c0b2b4580471b3e87509cd98421bd29d87934bb982db4fce289fdac"
     },
     "schema:Account": {
-      "version": "1.2.0",
+      "version": "1.3.0",
       "sha256": "b0fac2f2ebfd19f57ba24619dbe3924f6360fdea361dc61fb57823832089ca23"
     },
     "schema:Activity": {
-      "version": "1.2.0",
+      "version": "1.3.0",
       "sha256": "7f365a234a8919d31460337c0b6234f97334d591890dc1569856e20374826055"
     },
     "schema:Contact": {
-      "version": "1.2.0",
+      "version": "1.3.0",
       "sha256": "41e325e43c7ae9e27b4762ad3cf09ac1a09275358271ccba57918cdf4ea317e1"
     },
     "schema:Opportunity": {
-      "version": "1.2.0",
+      "version": "1.3.0",
       "sha256": "61928c3b579a2e89c6f5b00073700a5275c3260ec6f3b562f7e36d9a23806e0a"
     },
     "schema:ProductUsage": {
-      "version": "1.2.0",
+      "version": "1.3.0",
       "sha256": "2b87ab2d4965c969510eb144060f3d32367101ba2305dbefe46495a9984f95b0"
     },
     "schema:RunRecord": {
-      "version": "1.2.0",
-      "sha256": "24b1a47ace08c5455455a6f3fafb2ea1846ecd3b45c40973bfef97959e642d9e"
+      "version": "1.3.0",
+      "sha256": "7049b3867b71bb6ef6810e909436b4254567f7d210d6507d1420f87116e2b246"
     },
     "schema:RunTrace": {
-      "version": "1.0.0",
-      "sha256": "4dd93b8eaa97bb32218c0ac4f1d4c62054161522530eca99a27d06a857cc405a"
+      "version": "2.0.0",
+      "sha256": "5647eb5020f1650ffad259a4959ac4217c89df7398b8ae42ff48eaac64c0a109"
     },
     "schema:SupportTicket": {
-      "version": "1.2.0",
+      "version": "1.3.0",
       "sha256": "2236a31a00316ce748dc5888f64b53f5aa3072568c4d92cfeda3a6af8e7c35cd"
     },
     "tool:draft_email": {

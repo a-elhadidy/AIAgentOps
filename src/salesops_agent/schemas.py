@@ -15,7 +15,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SCHEMA_VERSION = "1.2.0"  # 1.1.0: RunRecord status "blocked" and guardrails; 1.2.0: hitl
+SCHEMA_VERSION = "1.3.0"  # 1.1.0: status "blocked", guardrails; 1.2.0: hitl; 1.3.0: interventions, llm_calls, redactions
 
 AccountId = Annotated[str, Field(pattern=r"^A\d{3}$")]
 
@@ -109,7 +109,7 @@ CRM_SCHEMAS: dict[str, type[_Record]] = {
 # ---- Run log record -------------------------------------------------------
 
 class RunRecord(_Record):
-    """One line of ``logs/runs.jsonl``."""
+    """One line of ``logs/runs.jsonl``. User input and failure reasons are redacted before writing."""
 
     schema_version: str = SCHEMA_VERSION
     run_id: str
@@ -117,7 +117,9 @@ class RunRecord(_Record):
     task_id: str | None = None
     user_input: str
     status: Literal["success", "failed", "blocked"]
-    tools_called: list[str]
+    tools_called: list[str]                 # every tool the model requested
+    tools_blocked: list[str] = []           # requested but blocked by the tool guardrail or HITL gate
+    guardrail_interventions: int = 0        # guardrail decisions that blocked, held, or redacted something
     guardrails: list[dict[str, Any]] = []  # guardrail decisions: stage, action (allow/block/review), categories, policy
     hitl: list[dict[str, Any]] = []        # approval decisions: action, decision, decided_by, approval_id
     latency_ms: float = Field(ge=0)
@@ -125,6 +127,8 @@ class RunRecord(_Record):
     output_tokens: int = Field(ge=0)
     estimated_cost_usd: float | None
     failure_reason: str | None
+    llm_calls: int = 0
+    redactions: int = 0                     # redactions applied to this run's trace
     versions: dict[str, Any]
     trace_path: str | None
 

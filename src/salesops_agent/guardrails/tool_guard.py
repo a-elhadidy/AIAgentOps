@@ -56,6 +56,8 @@ class RunContext:
     hitl: list[dict[str, Any]] = field(default_factory=list)
     # Checks an email body before approval is requested: (blocked categories, review flags)
     email_checker: Callable[[str], tuple[list[str], list[str]]] | None = None
+    # Writes an event into the run's trace the moment it happens: emit(event_type, data)
+    emit: Callable[[str, dict[str, Any]], None] | None = None
 
 
 class ToolGuardrail:
@@ -91,6 +93,8 @@ class ToolGuardrail:
             tool_call_id=tool_call_id,
         )
         ctx.decisions.append(decision)
+        if ctx.emit:
+            ctx.emit("guardrail", decision.to_dict())
         return decision
 
     def _evaluate(self, tool: str, args: dict[str, Any], ctx: RunContext, signature: str,
@@ -210,6 +214,10 @@ class ToolGuardrailMiddleware(AgentMiddleware):
             log.warning("tool_blocked", extra={"run_id": ctx.run_id, "tool": call["name"],
                                                "reason": decision.categories[0], "rule": decision.rules[0],
                                                "policy": decision.policy})
+            if ctx.emit:  # the tool never runs, so no tool callback fires: record the result here
+                ctx.emit("tool_result", {"tool": call["name"], "tool_call_id": call.get("id"), "duration_ms": 0.0,
+                                         "status": "error", "blocked": True, "output_preview": decision.response,
+                                         "output_chars": len(decision.response or "")})
             return ToolMessage(content=decision.response, tool_call_id=call["id"], name=call["name"], status="error")
 
         message = handler(request)
@@ -219,6 +227,8 @@ class ToolGuardrailMiddleware(AgentMiddleware):
                 message = message.model_copy(update={"content": content})
                 ctx.decisions[-1] = replace(decision, redacted_fields=redacted)
                 log.warning("tool_output_redacted", extra={"run_id": ctx.run_id, "tool": call["name"], "fields": redacted})
+                if ctx.emit:
+                    ctx.emit("guardrail", {**replace(decision, action="redact", redacted_fields=redacted).to_dict()})
         return message
 
 

@@ -1,0 +1,58 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "contact_id": {
+      "pattern": "^P\\d{4}$",
+      "title": "Contact Id",
+      "type": "string"
+    },
+    "account_id": {
+      "pattern": "^A\\d{3}$",
+      "title": "Account Id",
+      "type": "string"
+    },
+    "first_name": {
+      "title": "First Name",
+      "type": "string"
+    },
+    "last_name": {
+      "title": "Last Name",
+      "type": "string"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "email": {
+      "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+      "title": "Email",
+      "type": "string"
+    },
+    "is_primary": {
+      "title": "Is Primary",
+      "type": "boolean"
+    },
+    "relationship_status": {
+      "enum": [
+        "champion",
+        "engaged",
+        "neutral",
+        "unresponsive"
+      ],
+      "title": "Relationship Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "contact_id",
+    "account_id",
+    "first_name",
+    "last_name",
+    "title",
+    "email",
+    "is_primary",
+    "relationship_status"
+  ],
+  "title": "Contact",
+  "type": "object"
+}

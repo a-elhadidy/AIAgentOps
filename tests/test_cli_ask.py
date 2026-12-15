@@ -56,7 +56,12 @@ def test_ask_runs_full_lifecycle_and_writes_artifacts(project_copy, monkeypatch,
     assert [e["stage"] for e in events if e["type"] == "setup"] == SETUP_STAGES
     assert all(e["status"] == "ok" for e in events if e["type"] == "setup")
     assert [e["type"] for e in events if e["type"] != "setup"] == [
-        "run_started", "guardrail", "task_scope", "hitl_mode", "tool_call", "guardrail", "tool_result", "llm_message", "guardrail"]
+        "run_started", "guardrail", "task_scope", "hitl_mode",
+        "llm_call", "guardrail", "tool_result", "llm_call", "guardrail"]
+    first_llm, final_llm = [e for e in events if e["type"] == "llm_call"]
+    assert first_llm["tool_calls"][0]["name"] == "lookup_account_context" and first_llm["input_tokens"] == 500
+    assert final_llm["content"] == ANSWER and "duration_ms" in final_llm and "elapsed_ms" in final_llm
+    assert trace["summary"]["tools_executed"] == ["lookup_account_context"] and trace["summary"]["llm_calls"] == 2
     assert next(e for e in events if e["type"] == "task_scope")["accounts"] == ["A003"]
     tool_decision = [e for e in events if e["type"] == "guardrail"][1]
     assert (tool_decision["stage"], tool_decision["action"], tool_decision["tool"]) == ("tool", "allow", "lookup_account_context")

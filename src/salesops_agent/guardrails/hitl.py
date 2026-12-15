@@ -126,3 +126,5 @@ def _decide(ctx: "RunContext", request: ApprovalRequest) -> ApprovalDecision:
 
 def _record(ctx: "RunContext", event: str, data: dict[str, Any]) -> None:
     ctx.hitl.append({"event": event, "ts": datetime.now(timezone.utc).isoformat(), **data})
+    if ctx.emit:
+        ctx.emit(event, data)

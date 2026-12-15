@@ -1,0 +1,59 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "activity_id": {
+      "pattern": "^ACT\\d{4}$",
+      "title": "Activity Id",
+      "type": "string"
+    },
+    "account_id": {
+      "pattern": "^A\\d{3}$",
+      "title": "Account Id",
+      "type": "string"
+    },
+    "date": {
+      "format": "date",
+      "title": "Date",
+      "type": "string"
+    },
+    "type": {
+      "enum": [
+        "call",
+        "demo",
+        "email",
+        "meeting",
+        "note"
+      ],
+      "title": "Type",
+      "type": "string"
+    },
+    "owner": {
+      "title": "Owner",
+      "type": "string"
+    },
+    "summary": {
+      "title": "Summary",
+      "type": "string"
+    },
+    "sentiment": {
+      "enum": [
+        "positive",
+        "neutral",
+        "negative"
+      ],
+      "title": "Sentiment",
+      "type": "string"
+    }
+  },
+  "required": [
+    "activity_id",
+    "account_id",
+    "date",
+    "type",
+    "owner",
+    "summary",
+    "sentiment"
+  ],
+  "title": "Activity",
+  "type": "object"
+}

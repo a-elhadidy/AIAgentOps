@@ -56,12 +56,15 @@ def test_approved_email_is_sent_and_the_approval_is_traced(project_copy, monkeyp
     record, trace = last(project_copy)
     assert record["hitl"] == [{"action": "send_email", "approval_id": sent["approval_id"], "decision": "approved",
                                "decided_by": "cli_flag", "reason": "reviewer approved the action"}]
-    kinds = [e["type"] for e in trace["events"] if e["type"] in ("tool_call", "approval_requested",
+    kinds = [e["type"] for e in trace["events"] if e["type"] in ("llm_call", "approval_requested",
                                                                    "approval_decision", "guardrail", "tool_result")]
-    assert kinds[-4:] == ["tool_call", "approval_requested", "approval_decision", "guardrail"] or \
-        kinds[1:6] == ["tool_call", "approval_requested", "approval_decision", "guardrail", "tool_result"]
+    # input check, model asks to send, approval requested and decided, tool check, sent, final answer, output check
+    assert kinds == ["guardrail", "llm_call", "approval_requested", "approval_decision", "guardrail", "tool_result",
+                     "llm_call", "guardrail"]
     [requested] = events(trace, "approval_requested")
-    assert requested["summary"]["to"] == OMAR and requested["summary"]["subject"] == EMAIL["subject"]
+    assert requested["summary"]["to"] == "om***@acmecorp.example.com"  # recipient masked in the trace
+    assert requested["summary"]["subject"] == EMAIL["subject"]
+    assert trace["summary"]["hitl"][0]["decision"] == "approved"
     assert requested["mode"] == "approve" and len(requested["summary"]["body_sha256"]) == 16
 
 

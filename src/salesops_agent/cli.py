@@ -3,6 +3,8 @@
 Commands:
     ask "<question>"   run the agent once and print the answer (use "-" to read stdin)
     info               show versions, enabled tools and data counts (no LLM call)
+    runs               list recent runs from logs/runs.jsonl (--failed for failures only)
+    trace <ref>        show one run's trace as a timeline (<run_id>, last, or last-failed)
     versions           check versioned artifacts against versions.lock.json
                        (--update re-locks after a version bump and exports schemas/)
 """
@@ -36,6 +38,16 @@ def _build_parser() -> argparse.ArgumentParser:
                           "(show each action and prompt interactively). Without it, nothing is sent.")
 
     sub.add_parser("info", help="Show versions, enabled tools and data counts")
+
+    runs = sub.add_parser("runs", help="List recent runs from logs/runs.jsonl")
+    runs.add_argument("-n", "--limit", type=int, default=20, help="How many runs to show (default 20)")
+    runs.add_argument("--failed", action="store_true", help="Only failed runs")
+    runs.add_argument("--status", choices=["success", "failed", "blocked"], help="Only runs with this status")
+    runs.add_argument("--task", help="Only runs whose task ID starts with this (e.g. eval:)")
+
+    trace = sub.add_parser("trace", help="Show one run's trace as a readable timeline")
+    trace.add_argument("ref", help="A run ID, a trace file path, 'last' or 'last-failed'")
+    trace.add_argument("--json", action="store_true", help="Print the raw (redacted) trace JSON")
 
     versions = sub.add_parser("versions", help="Check prompts, tools, schemas and config against versions.lock.json")
     mode = versions.add_mutually_exclusive_group()
@@ -178,9 +190,32 @@ def _cmd_versions(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_runs(args: argparse.Namespace) -> int:
+    from .observability.inspect import read_runs, render_runs, select_runs
+
+    settings = load_settings(args.config)
+    status = "failed" if args.failed else args.status
+    print(render_runs(select_runs(read_runs(settings.logs_dir), status=status, task=args.task, limit=args.limit)))
+    return 0
+
+
+def _cmd_trace(args: argparse.Namespace) -> int:
+    from .observability.inspect import render_trace, resolve_trace
+
+    settings = load_settings(args.config)
+    path = resolve_trace(args.ref, settings.logs_dir, settings.traces_dir)
+    if path is None:
+        print(f"No trace found for {args.ref!r}.", file=sys.stderr)
+        return 1
+    data = json.loads(path.read_text(encoding="utf-8"))
+    print(json.dumps(data, indent=2) if args.json else render_trace(data))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
-    handlers = {"ask": _cmd_ask, "info": _cmd_info, "versions": _cmd_versions}
+    handlers = {"ask": _cmd_ask, "info": _cmd_info, "versions": _cmd_versions, "runs": _cmd_runs,
+                "trace": _cmd_trace}
     try:
         return handlers[args.command](args)
     except (ConfigError, PromptError, DataError, ToolConfigError) as exc:

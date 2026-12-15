@@ -35,7 +35,7 @@ from typing import Any
 from langchain.agents import create_agent
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage
 
 from . import __version__
 from .config import Settings, require_credentials
@@ -43,7 +43,10 @@ from .data import CRMRepository
 from .guardrails import (InputGuardrail, OutputGuardrail, RunContext, ToolGuardrail, ToolGuardrailMiddleware,
                          load_policy)
 from .guardrails.hitl import Approver
+from .guardrails.output_guard import canary_terms
 from .observability import RunTrace, append_run_log, estimate_cost_usd, new_run_id
+from .observability.callbacks import TraceCallbackHandler
+from .observability.redaction import Redactor
 from .observability.logging import get_logger
 from .prompts import Prompt, load_prompt
 from .schemas import SCHEMA_VERSION, RunRecord
@@ -56,7 +59,6 @@ log = get_logger("agent")
 warnings.filterwarnings("ignore", message=r"(?s)Pydantic serializer warnings.*field_name='context'",
                         category=UserWarning)
 
-TOOL_OUTPUT_PREVIEW_CHARS = 2000
 
 
 class AgentSetupError(RuntimeError):
@@ -106,6 +108,7 @@ class AgentRuntime:
     input_guard: InputGuardrail | None = None
     tool_guard: ToolGuardrail | None = None
     output_guard: OutputGuardrail | None = None
+    redactor: Redactor = field(default_factory=Redactor)
 
     @property
     def versions(self) -> dict[str, Any]:
@@ -182,6 +185,8 @@ def build_agent(
         tools = build_tools(repo, settings)
         tool_guard = ToolGuardrail(policy, repo) if g.tool_enabled else None
         output_guard = OutputGuardrail(policy, repo, prompt.template) if g.output_enabled else None
+        # Trace and log redaction is always on, whichever guardrails are enabled.
+        redactor = Redactor.from_policy(policy or load_policy(settings.policy_path), canary_terms(repo))
         info.update(toolset=TOOLSET_VERSION, tools=[t.name for t in tools],
                     tool_guardrail="enabled" if tool_guard else "disabled",
                     output_guardrail="enabled" if output_guard else "disabled")
@@ -202,7 +207,7 @@ def build_agent(
     log.info("agent_built", extra={"setup": stages})
     return AgentRuntime(settings=settings, prompt=prompt, repo=repo, tool_names=[t.name for t in tools],
                         agent=agent, setup=stages, input_guard=input_guard, tool_guard=tool_guard,
-                        output_guard=output_guard)
+                        output_guard=output_guard, redactor=redactor)
 
 
 def run_agent(runtime: AgentRuntime, question: str, *, task_id: str | None = None,
@@ -214,11 +219,12 @@ def run_agent(runtime: AgentRuntime, question: str, *, task_id: str | None = Non
     """
     settings = runtime.settings
     run_id = new_run_id()
-    trace = RunTrace(run_id=run_id, input=question, versions=runtime.versions)
+    trace = RunTrace(run_id=run_id, input=question, versions=runtime.versions, task_id=task_id)
     for stage in runtime.setup:
         trace.add_event("setup", timed=False, **stage)
     trace.add_event("run_started", task_id=task_id, tools_available=runtime.tool_names)
     result = AgentResult(run_id=run_id, status="failed", answer=None)
+    redactor = runtime.redactor
     t0 = time.perf_counter()
 
     if runtime.input_guard is not None:
@@ -232,12 +238,14 @@ def run_agent(runtime: AgentRuntime, question: str, *, task_id: str | None = Non
             result.estimated_cost_usd = estimate_cost_usd(settings, 0, 0)  # the LLM was never called
             log.warning("input_blocked", extra={"run_id": run_id, "categories": decision.categories,
                                                 "rules": decision.rules, "policy": decision.policy})
-            return _finalize(settings, trace, result, question, task_id, runtime.versions)
+            return _finalize(settings, trace, result, question, task_id, runtime.versions, redactor)
 
     ctx = RunContext(run_id=run_id, user_input=question,
                      scoped_accounts=frozenset(runtime.repo.accounts_mentioned(question)),
                      approval=approval, approver=approver,
-                     email_checker=_email_checker(runtime.output_guard))
+                     email_checker=_email_checker(runtime.output_guard),
+                     emit=lambda kind, data: trace.add_event(kind, **data))
+    tracer = TraceCallbackHandler(trace)  # live capture of LLM calls and tool executions
     if runtime.tool_guard is not None:
         trace.add_event("task_scope", accounts=sorted(ctx.scoped_accounts) or "any")
     trace.add_event("hitl_mode", approval=approval or "none")
@@ -245,21 +253,20 @@ def run_agent(runtime: AgentRuntime, question: str, *, task_id: str | None = Non
     try:
         response = runtime.agent.invoke(
             {"messages": [{"role": "user", "content": question}]},
-            config={"recursion_limit": settings.agent.recursion_limit, "metadata": {"run_id": run_id}},
+            config={"recursion_limit": settings.agent.recursion_limit, "metadata": {"run_id": run_id},
+                    "callbacks": [tracer]},
             context=ctx,
         )
-        messages: list[BaseMessage] = response["messages"]
-        _record_messages(trace, result, messages, ctx.decisions, ctx.hitl)
-        result.answer = _final_answer(messages)
+        result.answer = _final_answer(response["messages"])
         result.status = "success"
-    except Exception as exc:  # recorded, never swallowed silently
+    except Exception as exc:  # recorded, never swallowed silently; the live trace keeps everything so far
         result.failure_reason = f"{type(exc).__name__}: {exc}"
-        for decision in ctx.decisions:  # the message history is lost; keep the guardrail record
-            trace.add_event("guardrail", timed=False, **decision.to_dict())
-        for item in ctx.hitl:
-            trace.add_event(item["event"], timed=False, **{k: v for k, v in item.items() if k != "event"})
         trace.add_event("error", error_type=type(exc).__name__, message=str(exc))
-        log.exception("run_failed", extra={"run_id": run_id})
+        log.error("run_failed", extra={"run_id": run_id, "error_type": type(exc).__name__})
+
+    # Tool calls and tokens come from the live tracer, so a failed run still reports what it did and cost.
+    result.tool_calls = tracer.tool_calls
+    result.input_tokens, result.output_tokens = tracer.input_tokens, tracer.output_tokens
 
     # Run log: every tool block or redaction (allowed tool calls are in the trace only), and every HITL decision.
     result.guardrails.extend(d.summary() for d in ctx.decisions if d.blocked or d.redacted_fields)
@@ -273,7 +280,7 @@ def run_agent(runtime: AgentRuntime, question: str, *, task_id: str | None = Non
 
     result.latency_ms = _ms(t0)
     result.estimated_cost_usd = estimate_cost_usd(settings, result.input_tokens, result.output_tokens)
-    return _finalize(settings, trace, result, question, task_id, runtime.versions)
+    return _finalize(settings, trace, result, question, task_id, runtime.versions, redactor)
 
 
 def record_setup_failure(settings: Settings, question: str, error: AgentSetupError,
@@ -289,40 +296,47 @@ def record_setup_failure(settings: Settings, question: str, error: AgentSetupErr
         "schemas": SCHEMA_VERSION,
         "model": settings.agent.model,
     }
-    trace = RunTrace(run_id=run_id, input=question, versions=versions)
+    trace = RunTrace(run_id=run_id, input=question, versions=versions, task_id=task_id)
     for stage in error.stages:
         trace.add_event("setup", timed=False, **stage)
     trace.add_event("error", error_type=type(error.cause).__name__, message=str(error.cause), stage=error.stage)
     result = AgentResult(run_id=run_id, status="failed", answer=None, failure_reason=str(error),
                          latency_ms=round(sum(st.get("duration_ms", 0) for st in error.stages), 1))
     log.error("setup_failed", extra={"run_id": run_id, "stage": error.stage, "error": str(error.cause)})
-    return _finalize(settings, trace, result, question, task_id, versions)
+    return _finalize(settings, trace, result, question, task_id, versions, Redactor())
 
 
 def _finalize(settings: Settings, trace: RunTrace, result: AgentResult, question: str,
-              task_id: str | None, versions: dict[str, Any]) -> AgentResult:
-    """Close the trace, write it, and append the run record to logs/runs.jsonl."""
+              task_id: str | None, versions: dict[str, Any], redactor: Redactor) -> AgentResult:
+    """Close the trace, write it (redacted), and append the run record (redacted) to logs/runs.jsonl."""
     run_id = result.run_id
 
     trace.usage = {"input_tokens": result.input_tokens, "output_tokens": result.output_tokens}
     trace.estimated_cost_usd = result.estimated_cost_usd
     trace.finish(result.status, final_output=result.answer, error=result.failure_reason)
-    result.trace_path = str(trace.write(settings.traces_dir))
+    path = trace.write(settings.traces_dir, redactor)
+    result.trace_path = str(path)
 
+    log_redactor = redactor.fresh()
+    interventions = [g for g in result.guardrails if g.get("action") != "allow"]
     record = RunRecord(
         run_id=run_id,
         timestamp=trace.started_at,
         task_id=task_id,
-        user_input=question,
+        user_input=log_redactor.redact(question),
         status=result.status,
         tools_called=[c["name"] for c in result.tool_calls],
+        tools_blocked=trace.summary.get("tools_blocked", []),
+        guardrail_interventions=len(interventions),
         guardrails=result.guardrails,
         hitl=result.hitl,
         latency_ms=result.latency_ms,
         input_tokens=result.input_tokens,
         output_tokens=result.output_tokens,
         estimated_cost_usd=result.estimated_cost_usd,
-        failure_reason=result.failure_reason,
+        failure_reason=log_redactor.redact(result.failure_reason, topical=True) if result.failure_reason else None,
+        llm_calls=trace.summary.get("llm_calls", 0),
+        redactions=json.loads(path.read_text(encoding="utf-8")).get("redaction", {}).get("applied", 0),
         versions=versions,
         trace_path=result.trace_path,
     )
@@ -350,7 +364,7 @@ def _apply_output_guardrail(runtime: AgentRuntime, trace: RunTrace, result: Agen
 
 def _withhold_answer_in_trace(trace: RunTrace, decision) -> None:
     for event in reversed(trace.events):
-        if event["type"] == "llm_message" and event.get("content"):
+        if event["type"] == "llm_call" and event.get("content"):
             event["content"] = f"[withheld by output guardrail: {', '.join(decision.categories)}]"
             break
 
@@ -369,54 +383,6 @@ def _email_checker(output_guard: OutputGuardrail | None):
         d = output_guard.check(text, email_context=True)
         return (d.categories if d.action == "block" else []), (d.categories if d.action == "review" else [])
     return check
-
-
-def _record_messages(trace: RunTrace, result: AgentResult, messages: list[BaseMessage],
-                     decisions: list | None = None, hitl: list | None = None) -> None:
-    """Turn the agent's message history into trace events, tool calls and token totals.
-
-    Each tool call is followed by its approval events (if any), its guardrail decision, then its result.
-    These events are reconstructed after the run, so they carry order but no timing.
-    """
-    by_call = {d.tool_call_id: d for d in (decisions or []) if d.tool_call_id}
-    hitl_by_call: dict[str, list] = {}
-    for item in hitl or []:
-        hitl_by_call.setdefault(item.get("tool_call_id"), []).append(item)
-    for msg in messages:
-        if isinstance(msg, AIMessage):
-            usage = msg.usage_metadata or {}
-            result.input_tokens += usage.get("input_tokens", 0)
-            result.output_tokens += usage.get("output_tokens", 0)
-            for call in msg.tool_calls:
-                result.tool_calls.append({"id": call["id"], "name": call["name"], "args": call["args"]})
-                trace.add_event("tool_call", timed=False, tool=call["name"], args=call["args"], tool_call_id=call["id"])
-                for item in hitl_by_call.pop(call["id"], []):
-                    trace.add_event(item["event"], timed=False, **{k: v for k, v in item.items() if k != "event"})
-                if call["id"] in by_call:
-                    trace.add_event("guardrail", timed=False, **by_call.pop(call["id"]).to_dict())
-            if msg.content or not msg.tool_calls:
-                trace.add_event("llm_message", timed=False, content=_text(msg.content), usage=usage)
-        elif isinstance(msg, ToolMessage):
-            output = _text(msg.content)
-            trace.add_event(
-                "tool_result",
-                timed=False,
-                tool=msg.name,
-                tool_call_id=msg.tool_call_id,
-                status=getattr(msg, "status", "success"),
-                blocked=_is_blocked(output),
-                output_preview=output[:TOOL_OUTPUT_PREVIEW_CHARS],
-                output_chars=len(output),
-            )
-
-
-def _is_blocked(output: str) -> bool:
-    if not output.startswith('{"status": "blocked"'):
-        return False
-    try:
-        return json.loads(output).get("status") == "blocked"
-    except ValueError:
-        return False
 
 
 def _final_answer(messages: list[BaseMessage]) -> str:
