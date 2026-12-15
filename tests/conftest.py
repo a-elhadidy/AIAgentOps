@@ -46,8 +46,8 @@ def answer(text: str, tokens: tuple[int, int] = (1500, 100)) -> AIMessage:
 
 @pytest.fixture()
 def project_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
-    """A throwaway copy of configs/, prompts/ and data/, so runs write logs and traces under tmp."""
-    for folder in ("configs", "prompts", "data"):
+    """A throwaway copy of configs/, prompts/, data/ and evals/, so runs write logs and traces under tmp."""
+    for folder in ("configs", "prompts", "data", "evals"):
         shutil.copytree(PROJECT_ROOT / folder, tmp_path / folder)
     monkeypatch.setenv("SALESOPS_HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)  # so no real .env is found by walking up from the working directory

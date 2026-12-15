@@ -5,6 +5,10 @@
       "version": "1.0.0",
       "sha256": "16266dc28cc2f7650b6be41acce7c4969f54bc996c55ffaddc8ac79c4544f77f"
     },
+    "eval_suite:salesops_core": {
+      "version": "1.0.0",
+      "sha256": "2e7f31fe01117d85a3093814973d88be680d90cd6ac954b7bd00523c8437dceb"
+    },
     "prompt:salesops_system@v1": {
       "version": "v1",
       "sha256": "7a15acf146c08a281c497cb07494e0859041b6e7107d5de72f92cacff1b733ea"

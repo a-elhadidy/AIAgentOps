@@ -1,6 +1,6 @@
 """Evaluation suite.
 
-Planned (Step 4): load task definitions, run each through ``agent.run_agent``,
-score success or failure with deterministic checks, and record latency,
-estimated cost and failure reasons in ``reports/evaluation_report.*``.
+- ``tasks``   suite definition (``evals/*.yaml``), loading and validation
+- ``checks``  deterministic scoring of one run (tools, answer regexes, side effects, budgets)
+- ``runner``  ``uv run evaluate``: run the suite, aggregate, compare with the previous run
 """
