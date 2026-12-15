@@ -1,0 +1,8 @@
+* 96ac7b6 (HEAD -> main) Document versioning rules and fix clone instructions
+* cf14825 Lock prompt, tool, schema and config versions
+* 0b9f6d3 Add versioned data and run-record schemas
+* 9032795 (origin/main) Add offline smoke tests
+* e029c6c Add agent factory, CLI entry point, run logs and traces
+* 82bd82f Refactor data access and tools out of the notebook
+* 5c01b51 Extract versioned prompt and configuration
+* 95311f9 Initial project structure managed with uv
