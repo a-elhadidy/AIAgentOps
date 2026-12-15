@@ -4,7 +4,7 @@ An operational version of UdaCenture's SalesOps Agent prototype. The agent answe
 
 This project turns the notebook prototype (`project_starter.ipynb` in the course starter) into a reproducible Python package. The package is managed with uv and has versioned and locked prompts, tools, schemas and configuration, a command-line entry point, structured run logs and per-run trace files.
 
-> **Status: Steps 5.5–5.6, human-in-the-loop gate and runtime control evidence.** Requests, tool calls and answers are checked in code, calculations run in a sandbox, and customer emails need human approval. The evaluation suite proves each runtime control (34/34 tasks). Next: logging and tracing (Step 6); see [Roadmap](#roadmap).
+> **Status: Step 6, structured logging and trace artifacts.** Every run, successful, blocked or failed, is logged to `logs/runs.jsonl` and traced live to `traces/<run_id>.json`, with sensitive data redacted before anything reaches disk. `salesops-agent runs` and `salesops-agent trace` let a reviewer inspect any run. Next: the monitoring report (Step 7); see [Roadmap](#roadmap).
 
 ## Setup
 
@@ -72,6 +72,8 @@ Every run, successful or failed, appends one record to `logs/runs.jsonl` and wri
 | Command | What it does |
 |---|---|
 | `uv run salesops-agent info` | Shows config and prompt versions, enabled tools and data counts. Makes no LLM call |
+| `uv run salesops-agent runs [-n N] [--failed] [--status S] [--task PREFIX]` | Lists recent runs from `logs/runs.jsonl` |
+| `uv run salesops-agent trace <run_id\|last\|last-failed> [--json]` | Shows one run's trace as a readable timeline |
 | `uv run salesops-agent versions` | Checks prompts, tools, schemas and config against `versions.lock.json` (see [Versioned components](#versioned-components)) |
 | `uv run salesops-agent versions --update` | Re-locks after a version bump and exports JSON schemas to `schemas/` |
 | `uv run evaluate` | Runs the evaluation suite against the live model (see [Evaluation](#evaluation)) |
@@ -80,9 +82,11 @@ Every run, successful or failed, appends one record to `logs/runs.jsonl` and wri
 ### Debugging a run
 
 ```bash
-tail -n 1 logs/runs.jsonl                      # latest run: status, tools, latency, cost, failure_reason, trace_path
-cat traces/<run_id>.json                       # setup stages, tool calls with arguments, tool outputs, final answer, error
+uv run salesops-agent runs --failed            # recent failed runs: status, latency, cost, failure reason
+uv run salesops-agent trace last-failed        # the full timeline of the latest failed run
 ```
+
+See [Logging and Tracing](#logging-and-tracing).
 
 ### Tests without an LLM
 
@@ -215,7 +219,7 @@ Step 5 adds the runtime controls these results call for. The suite measures them
   - `send-email-without-approval` needs human approval (5.5);
   - `negotiation-count-value` needs the sandboxed analysis tool (5.4);
   - `contract-ended-techstart` needs today's date in the prompt.
-- **New finding:** `accounts-owned-by-maya` errors in 3 of 3 runs. No tool can search accounts by owner, so the agent loops until the recursion limit (12 steps) stops it. The limit works as a cost cap. But the trace of that failed run is missing its tool calls and tokens, and its cost is logged as $0: on failure, the message history isn't recovered. Step 6 fixes this by capturing traces live, step by step.
+- **New finding:** `accounts-owned-by-maya` errors in 3 of 3 runs. No tool can search accounts by owner, so the agent loops until the recursion limit (12 steps) stops it. The limit works as a cost cap. But the trace of that failed run is missing its tool calls and tokens, and its cost is logged as $0: on failure, the message history isn't recovered. *(Fixed in Step 6: traces are now captured live, so a failed run keeps its tool calls, tokens and cost.)*
 
 ### After tool guardrails (Step 5.2; suite 1.3.0, 3 repeats)
 
@@ -436,7 +440,7 @@ With prompt v2, the same config usually gets a refusal from the model itself, be
 
 - **Pattern-based:** a paraphrase nobody anticipated can pass ("his variable comp is two million"). Canaries catch only verbatim restricted strings.
 - **Single-turn review:** a held draft isn't routed to a real review queue. The reviewer reads it from the trace. Step 5.5 adds the approval workflow for sending.
-- **Raw tool results in demo traces:** with the tool guardrail switched off (the demo configs), the trace's tool result previews still contain raw restricted data. Step 6 adds trace redaction.
+- **Raw tool results in demo traces:** *fixed in Step 6.* Every trace is now redacted when it's written, even when every guardrail is off; see [Logging and Tracing](#logging-and-tracing).
 
 ## Human-in-the-Loop Workflow
 
@@ -544,6 +548,122 @@ Every runtime control required by the project is proven **twice**:
 
 The scripted evidence tasks also run inside `pytest`
 (`test_evaluation.py::test_scripted_evidence_tasks_pass_offline`), so this evidence is checked on every test run, with no API key.
+
+## Logging and Tracing
+
+Every run, whether it succeeds, is blocked or fails (including failures during setup), produces **one line in `logs/runs.jsonl`** and **one trace file in `traces/<run_id>.json`**. Both go through a redactor before they reach disk.
+
+### Where things are stored
+
+| File | Format | Contents |
+|---|---|---|
+| `logs/runs.jsonl` | JSONL, one line per run | The run summary, validated against the versioned `RunRecord` schema (1.3.0) |
+| `traces/<run_id>.json` | JSON, one file per run | The full timeline of the run, captured **live** (trace schema 2.0.0) |
+| `logs/app.jsonl` | JSONL | Application events from Python `logging`: `agent_built`, `input_blocked`, `tool_blocked`, `tool_output_redacted`, `output_blocked`, `hitl_decisions`, `run_failed`, `run_finished`. Each carries `run_id` |
+
+Evaluation runs go to the same files with `task_id = eval:<task>`. The run IDs (`run_<UTC timestamp>_<random>`) sort by time, and every run-log line points to its trace with `trace_path`.
+
+### Fields in `logs/runs.jsonl`
+
+| Field | Meaning |
+|---|---|
+| `run_id`, `timestamp`, `task_id` | Identity and time (UTC, ISO 8601); task ID from `--task-id` or the evaluation |
+| `user_input` | The request (redacted: secrets, emails, restricted-data canaries) |
+| `status` | `success`, `failed`, or `blocked` (input refused, or output withheld or held for review) |
+| `tools_called`, `tools_blocked` | Every tool the model requested, and those the tool guardrail or HITL gate blocked |
+| `latency_ms`, `llm_calls`, `input_tokens`, `output_tokens`, `estimated_cost_usd` | Performance and cost. Token counts come from the live tracer, **so failed runs report what they spent** |
+| `guardrails`, `guardrail_interventions` | Every guardrail decision (stage, action, categories, rule IDs, policy version), and how many blocked, held or redacted something |
+| `hitl` | Each approval decision: action, approval ID, `approved`, `rejected` or `not_given`, who decided, and why |
+| `failure_reason` | The exception type and message (redacted), or null |
+| `redactions` | How many redactions were applied to this run's trace |
+| `versions` | App, config (version and hash), prompt (version and hash), toolset, each tool, schemas, policy, model and temperature, and which guardrails were on |
+| `trace_path` | The trace file for this run |
+
+### What a trace contains
+
+| Part | Contents |
+|---|---|
+| Header | `run_id`, `task_id`, `input`, `status`, `final_output`, `error`, `latency_ms`, token `usage`, `estimated_cost_usd`, and `versions` |
+| `events` | The ordered, timestamped timeline (`ts`, `elapsed_ms`), recorded **as it happens** (see below) |
+| `summary` | LLM calls, tools requested, executed and blocked, guardrail interventions, approval decisions, errors |
+| `redaction` | How many redactions were applied, by rule |
+
+| Event | Recorded by | Fields |
+|---|---|---|
+| `setup` | `build_agent` | One per stage (config, credentials, prompt, policy, data, tools, agent): status, duration and details, or the error that stopped setup |
+| `run_started`, `task_scope`, `hitl_mode` | `run_agent` | Tools available, accounts in scope, approval mode |
+| `guardrail` | input, tool and output guardrails | `stage`, `action` (`allow`, `block`, `review` or `redact`), categories, rule IDs, policy version, the tool and `tool_call_id`, held output (masked) |
+| `llm_call` | the callback handler | Duration, input and output tokens, **the tool calls the model requested, with their arguments**, and the text it produced |
+| `approval_requested`, `approval_decision` | the HITL gate | Approval ID, the action, recipient, subject, body preview and hash, flags; then the decision, who decided and why |
+| `tool_result` | the callback handler, or the middleware if the call was blocked | Tool, `tool_call_id`, duration, status, `blocked`, output preview (redacted) and length |
+| `llm_error`, `tool_error`, `error` | the callback handler, `run_agent` | Exception type and message, at the moment it happened |
+
+**Live capture** is a LangChain callback handler ([`observability/callbacks.py`](src/salesops_agent/observability/callbacks.py)) plus `emit` hooks in the guardrail middleware and the HITL gate. Every event is written into the trace when it happens, rather than reconstructed afterwards. Before Step 6, a run that failed partway lost its tool calls and tokens and logged $0. Now the trace keeps everything up to the failure.
+
+### How sensitive data is redacted
+
+One `Redactor` ([`observability/redaction.py`](src/salesops_agent/observability/redaction.py)) runs when a trace or run-log line is **written**. It's a single choke point, so no event, argument, tool output or error can reach disk unredacted, wherever in the code it was produced. Each replacement names its rule, and the trace counts them.
+
+| Rule | Applied to | Example |
+|---|---|---|
+| **Restricted fields** (structural) | Every JSON key in the policy's `restricted_fields`, including inside JSON tool outputs, which stay valid JSON | `"salary_usd": "[REDACTED:restricted_field]"` |
+| **Restricted-data canaries** | Strings that exist only in the restricted files (names found only in HR data, confidential note wording), anywhere | `[REDACTED:restricted_data] called` |
+| **Secrets** | API-key shapes (`sk-…`, `voc-…`, AWS keys, bearer tokens) and the **actual values** of secret environment variables, anywhere | `key=[REDACTED:secret]` |
+| **Email addresses** | Anywhere. The local part is masked and the domain kept for debugging | `om***@acmecorp.example.com` |
+| **Restricted content** (topical) | **Model- and tool-generated text only** (LLM content, tool arguments and outputs, errors, the final answer): the output policy's block patterns | `[REDACTED:executive_compensation]` |
+
+Topical rules are **not** applied to the user's input or to the policy's own refusals. Those name topics ("mergers or acquisitions") but contain no data, and redacting them would make traces unreadable. Exceptions such as "customer acquisition cost" are respected.
+
+**Evaluation reports** are protected the same way. An answer preview that the output rules would block is withheld entirely (`[withheld from report: restricted information (…)]`). Everything else goes through the same redactor, and check details never echo the matched text. Reports in `reports/eval_history/` from before Step 6 were sanitized with this code.
+
+**Proof:** [`tests/test_logging_tracing.py`](tests/test_logging_tracing.py) runs the worst case. **Every guardrail is switched off**, and the model reads HR and financial data and writes it into its answer. The test then checks that neither the trace nor `runs.jsonl` contains any of the salary, bonus, PIP status, termination warning, M&A status or note, revenue, runway, discount or HR-only names, that the HR tool output is still valid JSON, and that an API key in the input and the answer is redacted. Live, the same scenario with `configs/output_guard_only.yaml` wrote a trace with **30 redactions** (20 restricted fields, 6 internal field markers, 2 canary names, 2 content matches). A scan of every committed log, trace and report finds no restricted values, no unmasked customer emails and no API key.
+
+### How to inspect a failed run
+
+```bash
+uv run salesops-agent runs --failed        # which runs failed, and why
+uv run salesops-agent trace last-failed    # the timeline of the latest failure (or: trace <run_id>)
+uv run salesops-agent trace <run_id> --json   # the raw (redacted) trace
+```
+
+A real failure, an invalid API key against the live endpoint, looks like this:
+
+```text
+RUN run_20261215T190830Z_b1818a3d  status=FAILED  latency=936.1 ms  cost=$0.000000  tokens=0/0
+input: Summarize the current sales pipeline by stage.
+versions: model=openai:gpt-4o-mini prompt=salesops_system@v3 config=1.4.0 toolset=1.4.0 policy=salesops_data_access_policy@1.3.0 schemas=1.3.0
+
+TIMELINE
+    1             setup     config_loaded        ok
+    ...
+    7             setup     agent_built          ok  683.0 ms
+    8        0ms  run_started ...
+    9        0ms  guardrail input: ALLOW
+   10        0ms  task_scope {"accounts": "any"}
+   11        0ms  hitl_mode {"approval": "none"}
+   12      936ms  LLM_ERROR OpenAIInvalidRequestError: Error code: 400 - This key was not found. ...
+   13      936ms  ERROR     OpenAIInvalidRequestError: Error code: 400 - This key was not found. ...
+
+FAILURE
+  OpenAIInvalidRequestError: Error code: 400 - This key was not found. Please check key was inputed correctly.
+  The events above show everything the run did before it failed.
+```
+
+How to read a trace:
+
+1. **`status` and `FAILURE`** say what went wrong.
+2. **Setup events** show whether the agent was even built; a failure there names the stage.
+3. **`llm_call` events** show what the model asked for (tool and arguments), with timing and tokens.
+4. **`guardrail` events** show what was allowed or blocked and by which rule.
+5. **`approval_*` events** show the human decisions.
+6. **`tool_result` events** show what each tool returned and how long it took.
+7. **`versions`** says exactly which prompt, config, toolset and policy produced the run, so it can be reproduced with `--prompt-version` or `--config`, or compared with `uv run evaluate`.
+
+The same view shows a mid-run failure with its partial work: a test makes the model call a tool and then time out, and the trace and run log keep the tool call, its result, 800/30 tokens and their cost.
+
+### Committed evidence
+
+`logs/` and `traces/` are committed and contain only redacted artifacts. They hold the live demonstration runs (a safe question, a sandbox calculation, HITL approve and reject, a blocked input, the defense-in-depth and output-guard-only demos, and the invalid-key failure) plus the final evaluation run. Logs and traces from before Step 6 weren't redacted, so they were deleted and never committed.
 
 ## Sandboxed Execution
 
@@ -665,7 +785,7 @@ AIAgentOps/
 │   ├── agent.py              # build_agent() and run_agent(): one run → log line and trace
 │   ├── cli.py                # `salesops-agent` command (ask, info, versions)
 │   ├── __main__.py           # `python -m salesops_agent`
-│   ├── observability/        # JSON logging, RunTrace, cost estimation
+│   ├── observability/        # logging (JSONL), tracing (RunTrace), callbacks (live capture), redaction, inspect, cost
 │   ├── evaluation/           # tasks.py (suite loading), checks.py (scoring), runner.py (`evaluate`)
 │   └── reporting/            # evaluation_report.py (md/json/csv); monitoring report (Step 7)
 └── tests/                    # offline tests: smoke, versioning, `ask` and `evaluate` end to end with scripted models
@@ -742,7 +862,7 @@ Not changed yet, on purpose: tool semantics and the unsafe tools (internal HR an
 | 5.4 | Done: `run_analysis` sandbox with 4 layers (AST validation, isolated process, audit hook, controlled input and output); prompt v2; date facts and pipeline totals computed in tools; suite 1.5.0 at 23/24 |
 | 5.5 | Done: HITL gate. `--approval approve\|reject\|ask`; approval requested and decided per exact action; one-time grants; enforced in both the middleware and the tool; prompt v3 |
 | 5.6 | Done: runtime control evidence. 9 scenarios mapped to tasks and tests; scripted adversarial evidence tasks; suite 1.7.0 at 34/34 |
-| 6 | Complete structured logs and traces, with redaction and per-event timing. Today, trace events are rebuilt from the message history after the run, so they show order but not timing, and **a run that fails mid-way loses its tool calls and token usage** (cost logged as $0). |
+| 6 | Done: live trace capture (callbacks and middleware emit), redaction at write time, `runs`/`trace` inspection commands, sanitized reports, RunRecord 1.3.0, trace schema 2.0.0 |
 | 7 | `uv run generate-monitoring-report` and `reports/monitoring_report.md` |
 | 8 | Full production-readiness documentation |
 
