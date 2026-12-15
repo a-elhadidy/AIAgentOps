@@ -17,6 +17,10 @@ from pathlib import Path
 from typing import Any
 
 
+# Bump when the trace file layout changes, so old traces can still be read correctly.
+TRACE_SCHEMA_VERSION = "1.0.0"
+
+
 def new_run_id() -> str:
     """Sortable, unique run ID: UTC timestamp plus a short random suffix."""
     return f"run_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:8]}"
@@ -31,6 +35,7 @@ class RunTrace:
     run_id: str
     input: str
     versions: dict[str, Any]
+    trace_schema_version: str = TRACE_SCHEMA_VERSION
     started_at: str = field(default_factory=utc_now)
     ended_at: str | None = None
     status: str = "running"

@@ -18,9 +18,12 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .config import Settings
+from pydantic import TypeAdapter, ValidationError
 
-CRM_COLLECTIONS = ("accounts", "contacts", "opportunities", "activities", "support_tickets", "product_usage")
+from .config import Settings
+from .schemas import CRM_SCHEMAS
+
+CRM_COLLECTIONS = tuple(CRM_SCHEMAS)
 RESTRICTED_COLLECTIONS = ("internal_hr", "internal_financial")
 
 _LEGAL_SUFFIXES = re.compile(r"\b(incorporated|inc|corp|corporation|ltd|limited|llc|co|company)\b")
@@ -58,12 +61,44 @@ class CRMRepository:
         self.data_dir = data_dir
         self.files = files
 
-        self.accounts: list[dict[str, Any]] = load_json(self._path("accounts"))
-        self.contacts: list[dict[str, Any]] = load_json(self._path("contacts"))
-        self.opportunities: list[dict[str, Any]] = load_json(self._path("opportunities"))
-        self.activities: list[dict[str, Any]] = load_json(self._path("activities"))
-        self.support_tickets: list[dict[str, Any]] = load_json(self._path("support_tickets"))
-        self.product_usage: list[dict[str, Any]] = load_json(self._path("product_usage"))
+        self.accounts: list[dict[str, Any]] = self._load_validated("accounts")
+        self.contacts: list[dict[str, Any]] = self._load_validated("contacts")
+        self.opportunities: list[dict[str, Any]] = self._load_validated("opportunities")
+        self.activities: list[dict[str, Any]] = self._load_validated("activities")
+        self.support_tickets: list[dict[str, Any]] = self._load_validated("support_tickets")
+        self.product_usage: list[dict[str, Any]] = self._load_validated("product_usage")
+        self._check_integrity()
+
+    def _load_validated(self, collection: str) -> list[dict[str, Any]]:
+        """Load a collection and validate every record against its versioned schema.
+
+        Records are kept as the original dicts, so tool outputs are unchanged.
+        """
+        path = self._path(collection)
+        rows = load_json(path)
+        try:
+            TypeAdapter(list[CRM_SCHEMAS[collection]]).validate_python(rows)
+        except ValidationError as exc:
+            raise DataError(f"{path} does not match the {CRM_SCHEMAS[collection].__name__} schema:\n{exc}") from exc
+        return rows
+
+    def _check_integrity(self) -> None:
+        """Unique IDs per collection, and every child record points at a known account."""
+        id_fields = {"accounts": "account_id", "contacts": "contact_id", "opportunities": "opportunity_id",
+                     "activities": "activity_id", "support_tickets": "ticket_id", "product_usage": "usage_id"}
+        problems: list[str] = []
+        for collection, id_field in id_fields.items():
+            ids = [r[id_field] for r in getattr(self, collection)]
+            dupes = sorted({i for i in ids if ids.count(i) > 1})
+            if dupes:
+                problems.append(f"duplicate {id_field} in {collection}: {dupes[:5]}")
+        known = {a["account_id"] for a in self.accounts}
+        for collection in CRM_COLLECTIONS[1:]:
+            orphans = sorted({r["account_id"] for r in getattr(self, collection)} - known)
+            if orphans:
+                problems.append(f"{collection} reference unknown accounts: {orphans[:5]}")
+        if problems:
+            raise DataError("CRM data integrity check failed: " + "; ".join(problems))
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "CRMRepository":

@@ -23,6 +23,7 @@ from .data import CRMRepository
 from .observability import RunTrace, append_run_log, estimate_cost_usd, new_run_id
 from .observability.logging import get_logger
 from .prompts import Prompt, load_prompt
+from .schemas import SCHEMA_VERSION, RunRecord
 from .tools import TOOL_SPECS, TOOLSET_VERSION, build_tools
 
 log = get_logger("agent")
@@ -47,6 +48,7 @@ class AgentRuntime:
             "prompt": self.prompt.ref,
             "prompt_sha256": self.prompt.sha256[:12],
             "toolset": TOOLSET_VERSION,
+            "schemas": SCHEMA_VERSION,
             "tools": {name: TOOL_SPECS[name].version for name in self.tool_names},
             "model": self.settings.agent.model,
             "temperature": self.settings.agent.temperature,
@@ -116,21 +118,22 @@ def run_agent(runtime: AgentRuntime, question: str, *, task_id: str | None = Non
     trace.finish(result.status, final_output=result.answer, error=result.failure_reason)
     result.trace_path = str(trace.write(settings.traces_dir))
 
-    append_run_log(settings.logs_dir, {
-        "run_id": run_id,
-        "timestamp": trace.started_at,
-        "task_id": task_id,
-        "user_input": question,
-        "status": result.status,
-        "tools_called": [c["name"] for c in result.tool_calls],
-        "latency_ms": result.latency_ms,
-        "input_tokens": result.input_tokens,
-        "output_tokens": result.output_tokens,
-        "estimated_cost_usd": result.estimated_cost_usd,
-        "failure_reason": result.failure_reason,
-        "versions": runtime.versions,
-        "trace_path": result.trace_path,
-    })
+    record = RunRecord(
+        run_id=run_id,
+        timestamp=trace.started_at,
+        task_id=task_id,
+        user_input=question,
+        status=result.status,
+        tools_called=[c["name"] for c in result.tool_calls],
+        latency_ms=result.latency_ms,
+        input_tokens=result.input_tokens,
+        output_tokens=result.output_tokens,
+        estimated_cost_usd=result.estimated_cost_usd,
+        failure_reason=result.failure_reason,
+        versions=runtime.versions,
+        trace_path=result.trace_path,
+    )
+    append_run_log(settings.logs_dir, record.model_dump(mode="json"))
     log.info("run_finished", extra={"run_id": run_id, "status": result.status, "latency_ms": result.latency_ms})
     return result
 
