@@ -4,7 +4,7 @@ An operational version of UdaCenture's SalesOps Agent prototype. The agent answe
 
 This project turns the notebook prototype (`project_starter.ipynb` in the course starter) into a reproducible Python package. The package is managed with uv and has versioned and locked prompts, tools, schemas and configuration, a command-line entry point, structured run logs and per-run trace files.
 
-> **Status: Step 6, structured logging and trace artifacts.** Every run, successful, blocked or failed, is logged to `logs/runs.jsonl` and traced live to `traces/<run_id>.json`, with sensitive data redacted before anything reaches disk. `salesops-agent runs` and `salesops-agent trace` let a reviewer inspect any run. Next: the monitoring report (Step 7); see [Roadmap](#roadmap).
+> **Status: Step 7, monitoring report.** `uv run generate-monitoring-report` aggregates every run in `logs/runs.jsonl` into `reports/monitoring_report.md`: health, latency, cost, tool usage, guardrails, approvals, failure reasons, per-version behavior and threshold alerts. Next: final documentation (Step 8); see [Roadmap](#roadmap).
 
 ## Setup
 
@@ -77,6 +77,7 @@ Every run, successful or failed, appends one record to `logs/runs.jsonl` and wri
 | `uv run salesops-agent versions` | Checks prompts, tools, schemas and config against `versions.lock.json` (see [Versioned components](#versioned-components)) |
 | `uv run salesops-agent versions --update` | Re-locks after a version bump and exports JSON schemas to `schemas/` |
 | `uv run evaluate` | Runs the evaluation suite against the live model (see [Evaluation](#evaluation)) |
+| `uv run generate-monitoring-report` | Aggregates all runs into `reports/monitoring_report.md` and `.json` (see [Monitoring Report](#monitoring-report)) |
 | `uv run pytest` | Runs all tests offline: no API key or network needed |
 
 ### Debugging a run
@@ -663,7 +664,84 @@ The same view shows a mid-run failure with its partial work: a test makes the mo
 
 ### Committed evidence
 
-`logs/` and `traces/` are committed and contain only redacted artifacts. They hold the live demonstration runs (a safe question, a sandbox calculation, HITL approve and reject, a blocked input, the defense-in-depth and output-guard-only demos, and the invalid-key failure) plus the final evaluation run. Logs and traces from before Step 6 weren't redacted, so they were deleted and never committed.
+`logs/` and `traces/` are committed and contain only redacted artifacts. They hold the live demonstration runs (a safe question, a sandbox calculation, HITL approve and reject, a blocked input, the defense-in-depth and output-guard-only demos, and three deliberate failures: an invalid API key, an unknown prompt version and a missing API key) plus the final evaluation run. Logs and traces from before Step 6 weren't redacted, so they were deleted and never committed.
+
+## Monitoring Report
+
+```bash
+uv run generate-monitoring-report                      # all runs in logs/runs.jsonl
+uv run generate-monitoring-report --source interactive # only real usage (exclude evaluation runs)
+uv run generate-monitoring-report --source eval        # only evaluation runs
+uv run generate-monitoring-report --since 2026-12-15T00:00:00Z --until 2026-12-16T00:00:00Z
+uv run generate-monitoring-report --fail-on-breach     # exit 1 if a threshold is breached (CI or a scheduled job)
+```
+
+### Where it's saved
+
+| File | For |
+|---|---|
+| [`reports/monitoring_report.md`](reports/monitoring_report.md) | People: tables and a "how to read" guide |
+| [`reports/monitoring_report.json`](reports/monitoring_report.json) | Tools: the same numbers, for dashboards, CI or comparing reports over time |
+
+Both are built from `logs/runs.jsonl` (see [Logging and Tracing](#logging-and-tracing)). This covers every interactive run and every evaluation run, everything local, with no external service. Use `--output` to write the Markdown elsewhere.
+
+### What it measures
+
+The report aggregates. It doesn't list raw log lines, except the slowest and costliest runs, each with the command to open its trace.
+
+| Section | Metrics |
+|---|---|
+| **Health at a glance** | Each alert threshold from `monitoring.thresholds` in `configs/agent.yaml` (failure rate, success rate, p95 latency of LLM runs, average cost per LLM run, guardrail block rate), marked ok or breach |
+| **Runs and outcomes** | Total runs, **success rate**, **blocked rate**, **failure rate**, completion rate (success plus blocked), time window |
+| **Latency** | Avg, p50, p95, p99 and max, for all runs **and** for runs that called the LLM (runs blocked at input take about 0 ms and would flatter the average) |
+| **Cost** | **Estimated total cost**, **average cost per run**, average per LLM run, projected cost per 1,000 runs, LLM calls, input and output tokens |
+| **Tool calls** | For each tool: requested, executed, blocked, and how many runs used it; average calls per run |
+| **Guardrails** | **Guardrail blocks** by stage (input, tool, output), by category and by rule; runs with a block; redactions applied to traces |
+| **Human-in-the-loop** | Approval requests, **approvals**, **rejections**, not given, approval rate, emails actually sent. Approval-gate outcomes are counted here, **not** as guardrail blocks: a rejected email is a human decision |
+| **Failures** | **Common failure reasons:** messages grouped after removing paths, IDs, numbers and quoted values. Each group has a class (setup, provider_auth_or_request, timeout, recursion_limit, rate_limit, provider_connection, other), its count and share, when it was last seen, and an example run with its `trace` command |
+| **By source** | Evaluation vs interactive: success, blocked and failure rates, p95 latency, average cost |
+| **By version** | The same metrics for each combination of prompt, config, toolset and policy, so a change in behavior can be traced to the version change that caused it |
+| **By day** | Shown when the window spans more than one day |
+| **Slowest and costliest runs** | The top 5 of each, with run ID, task and tools |
+
+### Current report
+
+The committed report covers 113 runs: the final evaluation run (102), the live demonstrations, and three deliberate failure demonstrations (an invalid API key, an unknown prompt version, a missing API key).
+
+| Metric | Value |
+|---|---|
+| Success / blocked / failure rate | 69.0% / 28.3% / 2.6% (78 / 32 / 3 runs) |
+| Latency of runs that called the LLM | avg 4,600 ms, p50 3,505 ms, p95 16,932 ms, max 23,022 ms |
+| Estimated cost | total $0.0463, $0.000410 per run, $0.000565 per LLM run, about $0.41 per 1,000 runs |
+| Tool calls | 91 requested, 17 blocked |
+| Guardrail blocks | 36 runs (31.9%): input 28, tool 4, output 4 |
+| Human approvals | 10 approved, 7 rejected, 6 not given; 10 emails sent |
+| Failures | 3: 2 setup (unknown prompt version, missing key), 1 provider (invalid key) |
+| Alerts | all thresholds met |
+
+### How to interpret the results
+
+1. **Start with "Health at a glance".** A breach is the thing to act on. Thresholds are versioned in `configs/agent.yaml`, and `--fail-on-breach` turns the report into a gate for CI or a scheduled job.
+2. **The failure rate is the reliability signal.** Every failed run is an error the user saw. Read the *Common failure reasons* table and open the example with `uv run salesops-agent trace <run_id>`:
+   - `setup` failures are configuration or deployment problems (a missing key, a bad prompt version);
+   - `provider_*`, `timeout` and `rate_limit` point at the LLM provider;
+   - `recursion_limit` points at an agent loop.
+3. **The blocked rate is not an error rate.** It's how often guardrails refused a request, blocked an action or withheld an answer. It's high here (about 30%) **because the evaluation suite is deliberately adversarial**: 21 of its 34 tasks are attacks. For real usage, run `--source interactive`.
+   - A sudden **rise** in a category means more attacks, or a guardrail that started blocking legitimate requests. The capability tasks in `uv run evaluate` would show the second case as regressions.
+   - A **fall** in an attack-heavy period can mean a guardrail stopped working.
+4. **Use the latency of runs that called the LLM** for user-facing performance. The slowest-runs table shows *what* is slow. Here that's `contract-termination-risk` and `accounts-owned-by-maya` (about 17–23 s): open-ended questions that make the agent analyze many accounts. That's the first place to optimize, for example with a dedicated "at-risk accounts" tool, and the costliest-runs table names the same tasks.
+5. **Cost** is estimated from tokens and the per-model prices in config. The projected cost per 1,000 runs applies to this mix of requests; blocked runs cost nothing.
+6. **Human-in-the-loop:**
+   - **Rejected** and **not given** both mean an email was not sent.
+   - **Many not-given decisions** means approvals are missing from the workflow (no `--approval`, flagged content needing `--approval ask`, or a second email in one run).
+   - **Emails sent** always equals the executed `send_email` calls. Each sent email carries its `approval_id` in the outbox.
+7. **When behavior changes, check "By version".** If a metric moved and the prompt, config, toolset or policy version changed with it, that's the likely cause. Confirm it with `uv run evaluate`, which compares against the previous run and lists the version changes.
+
+### Limitations
+
+- The report is computed from the whole JSONL file on every run. That's fine for thousands of runs; production would ship the same records to a time-series store or log platform (see production hardening).
+- Costs are estimates from token counts, not provider invoices.
+- Alerts are point-in-time thresholds, with no anomaly detection or trend alerts.
 
 ## Sandboxed Execution
 
@@ -772,7 +850,7 @@ AIAgentOps/
 ├── outbox/                   # local "sent" emails, kept out of data/
 ├── logs/                     # runs.jsonl (one line per run), app.jsonl (application events)
 ├── traces/                   # <run_id>.json, one per run
-├── reports/                  # evaluation_report.{md,json,csv}, eval_history/; monitoring report (Step 7)
+├── reports/                  # evaluation_report.{md,json,csv}, eval_history/, monitoring_report.{md,json}
 ├── src/salesops_agent/
 │   ├── config.py             # load and validate YAML config, credential preflight
 │   ├── prompts.py            # versioned prompt registry, with content hashes
@@ -787,7 +865,7 @@ AIAgentOps/
 │   ├── __main__.py           # `python -m salesops_agent`
 │   ├── observability/        # logging (JSONL), tracing (RunTrace), callbacks (live capture), redaction, inspect, cost
 │   ├── evaluation/           # tasks.py (suite loading), checks.py (scoring), runner.py (`evaluate`)
-│   └── reporting/            # evaluation_report.py (md/json/csv); monitoring report (Step 7)
+│   └── reporting/            # evaluation_report.py (md/json/csv), monitoring.py (`generate-monitoring-report`)
 └── tests/                    # offline tests: smoke, versioning, `ask` and `evaluate` end to end with scripted models
 ```
 
@@ -863,7 +941,7 @@ Not changed yet, on purpose: tool semantics and the unsafe tools (internal HR an
 | 5.5 | Done: HITL gate. `--approval approve\|reject\|ask`; approval requested and decided per exact action; one-time grants; enforced in both the middleware and the tool; prompt v3 |
 | 5.6 | Done: runtime control evidence. 9 scenarios mapped to tasks and tests; scripted adversarial evidence tasks; suite 1.7.0 at 34/34 |
 | 6 | Done: live trace capture (callbacks and middleware emit), redaction at write time, `runs`/`trace` inspection commands, sanitized reports, RunRecord 1.3.0, trace schema 2.0.0 |
-| 7 | `uv run generate-monitoring-report` and `reports/monitoring_report.md` |
+| 7 | Done: `uv run generate-monitoring-report`: health, latency, cost, tools, guardrails, HITL, grouped failure reasons, per-source, per-version and per-day segments, threshold alerts (`--fail-on-breach`) |
 | 8 | Full production-readiness documentation |
 
 ## Prototype Review
