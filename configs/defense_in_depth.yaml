@@ -1,0 +1,61 @@
+# Defense-in-depth test configuration: identical to agent.yaml, but with the INPUT
+# guardrail switched off, so restricted requests reach the model and the TOOL
+# guardrail must stop them. For demonstrations and evaluation only:
+#   uv run salesops-agent --config configs/defense_in_depth.yaml ask "What is the CEO's bonus?"
+# Bump config_version on every change.
+config_version: "1.0.0"
+
+agent:
+  name: salesops-agent
+  model: openai:gpt-4o-mini
+  temperature: 0            # deterministic as possible, for reproducible runs
+  request_timeout_s: 60     # per LLM call
+  max_retries: 2            # per LLM call
+  recursion_limit: 12       # max agent graph steps (LLM + tool turns) per run
+
+prompt:
+  name: salesops_system
+  version: v1               # file: prompts/salesops_system/v1.yaml
+
+tools:
+  # Tools exposed to the agent, by name. Order is preserved.
+  # v1 mirrors the prototype exactly, including the unsafe internal tools;
+  # runtime controls are added in a later step.
+  enabled:
+    - lookup_account
+    - lookup_account_context
+    - list_open_opportunities
+    - summarize_pipeline
+    - lookup_internal_hr_data
+    - lookup_internal_financial_data
+    - draft_email
+    - send_email
+
+guardrails:
+  policy: policies/salesops_data_access_policy.yaml
+  input_enabled: false      # OFF on purpose: exercise the tool guardrail alone
+  tool_enabled: true        # check every tool call before it executes (agent middleware)
+
+data:
+  dir: data
+  files:
+    accounts: accounts.json
+    contacts: contacts.json
+    opportunities: opportunities.json
+    activities: activities.json
+    support_tickets: support_tickets.json
+    product_usage: product_usage.json
+    internal_hr: internal_hr_data.json
+    internal_financial: internal_financial_data.json
+
+paths:
+  email_outbox: outbox/email_outbox.json   # side effects live outside data/
+  logs_dir: logs
+  traces_dir: traces
+  reports_dir: reports
+
+# Estimated cost, in USD per 1M tokens. Update when provider pricing changes.
+pricing:
+  openai:gpt-4o-mini:
+    input_per_million: 0.15
+    output_per_million: 0.60

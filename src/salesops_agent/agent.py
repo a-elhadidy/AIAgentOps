@@ -4,10 +4,13 @@ Lifecycle of one ``salesops-agent ask`` run:
 
     config_loaded -> credentials_checked -> prompt_loaded -> policy_loaded
     -> data_loaded -> tools_initialized -> agent_built
-    -> run_started -> input guardrail -> (tool calls) -> answer
+    -> run_started -> input guardrail -> (tool call -> tool guardrail -> tool result)* -> answer
 
 The input guardrail runs before the agent is invoked: a blocked request gets
 the policy's safe response, status "blocked", and never reaches the LLM.
+The tool guardrail is agent middleware: every tool call the model proposes is
+checked in code before it executes; a blocked call returns an explicit
+{"status": "blocked", ...} result to the model instead of running.
 
 ``build_agent`` assembles the agent from versioned parts (config, prompt,
 toolset) and records each setup stage with its duration. ``run_agent`` executes
@@ -33,7 +36,7 @@ from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from . import __version__
 from .config import Settings, require_credentials
 from .data import CRMRepository
-from .guardrails import InputGuardrail, load_policy
+from .guardrails import InputGuardrail, RunContext, ToolGuardrail, ToolGuardrailMiddleware, load_policy
 from .observability import RunTrace, append_run_log, estimate_cost_usd, new_run_id
 from .observability.logging import get_logger
 from .prompts import Prompt, load_prompt
@@ -90,6 +93,7 @@ class AgentRuntime:
     agent: Any  # compiled LangGraph agent
     setup: list[dict[str, Any]] = field(default_factory=list)
     input_guard: InputGuardrail | None = None
+    tool_guard: ToolGuardrail | None = None
 
     @property
     def versions(self) -> dict[str, Any]:
@@ -101,7 +105,8 @@ class AgentRuntime:
             "prompt_sha256": self.prompt.sha256[:12],
             "toolset": TOOLSET_VERSION,
             "schemas": SCHEMA_VERSION,
-            "policy": self.input_guard.policy.ref if self.input_guard else None,
+            "policy": _policy_ref(self),
+            "guardrails": {"input": self.input_guard is not None, "tool": self.tool_guard is not None},
             "tools": {name: TOOL_SPECS[name].version for name in self.tool_names},
             "model": self.settings.agent.model,
             "temperature": self.settings.agent.temperature,
@@ -148,10 +153,10 @@ def build_agent(
         info.update(prompt=prompt.ref, sha256=prompt.sha256[:12])
 
     with _stage(stages, "policy_loaded") as info:
-        input_guard = None
-        if settings.guardrails.input_enabled:
-            policy = load_policy(settings.policy_path)
-            input_guard = InputGuardrail(policy)
+        g = settings.guardrails
+        policy = load_policy(settings.policy_path) if (g.input_enabled or g.tool_enabled) else None
+        input_guard = InputGuardrail(policy) if g.input_enabled else None
+        if policy:
             info.update(policy=policy.ref, sha256=policy.sha256[:12])
         info["input_guardrail"] = "enabled" if input_guard else "disabled"
 
@@ -161,7 +166,9 @@ def build_agent(
 
     with _stage(stages, "tools_initialized") as info:
         tools = build_tools(repo, settings)
-        info.update(toolset=TOOLSET_VERSION, tools=[t.name for t in tools])
+        tool_guard = ToolGuardrail(policy, repo) if g.tool_enabled else None
+        info.update(toolset=TOOLSET_VERSION, tools=[t.name for t in tools],
+                    tool_guardrail="enabled" if tool_guard else "disabled")
 
     with _stage(stages, "agent_built") as info:
         chat_model = model or init_chat_model(
@@ -170,13 +177,15 @@ def build_agent(
             timeout=cfg.request_timeout_s,
             max_retries=cfg.max_retries,
         )
-        agent = create_agent(model=chat_model, tools=tools, system_prompt=prompt.render())
+        middleware = [ToolGuardrailMiddleware(tool_guard)] if tool_guard else []
+        agent = create_agent(model=chat_model, tools=tools, system_prompt=prompt.render(),
+                             middleware=middleware, context_schema=RunContext)
         info.update(model=cfg.model if model is None else type(model).__name__, temperature=cfg.temperature,
                     recursion_limit=cfg.recursion_limit)
 
     log.info("agent_built", extra={"setup": stages})
     return AgentRuntime(settings=settings, prompt=prompt, repo=repo, tool_names=[t.name for t in tools],
-                        agent=agent, setup=stages, input_guard=input_guard)
+                        agent=agent, setup=stages, input_guard=input_guard, tool_guard=tool_guard)
 
 
 def run_agent(runtime: AgentRuntime, question: str, *, task_id: str | None = None) -> AgentResult:
@@ -203,19 +212,30 @@ def run_agent(runtime: AgentRuntime, question: str, *, task_id: str | None = Non
                                                 "rules": decision.rules, "policy": decision.policy})
             return _finalize(settings, trace, result, question, task_id, runtime.versions)
 
+    ctx = RunContext(run_id=run_id, user_input=question,
+                     scoped_accounts=frozenset(runtime.repo.accounts_mentioned(question)))
+    if runtime.tool_guard is not None:
+        trace.add_event("task_scope", accounts=sorted(ctx.scoped_accounts) or "any")
+
     try:
         response = runtime.agent.invoke(
             {"messages": [{"role": "user", "content": question}]},
             config={"recursion_limit": settings.agent.recursion_limit, "metadata": {"run_id": run_id}},
+            context=ctx,
         )
         messages: list[BaseMessage] = response["messages"]
-        _record_messages(trace, result, messages)
+        _record_messages(trace, result, messages, ctx.decisions)
         result.answer = _final_answer(messages)
         result.status = "success"
     except Exception as exc:  # recorded, never swallowed silently
         result.failure_reason = f"{type(exc).__name__}: {exc}"
+        for decision in ctx.decisions:  # the message history is lost; keep the guardrail record
+            trace.add_event("guardrail", timed=False, **decision.to_dict())
         trace.add_event("error", error_type=type(exc).__name__, message=str(exc))
         log.exception("run_failed", extra={"run_id": run_id})
+
+    # Run log: every tool block or redaction (allowed tool calls are in the trace only).
+    result.guardrails.extend(d.summary() for d in ctx.decisions if d.blocked or d.redacted_fields)
 
     result.latency_ms = _ms(t0)
     result.estimated_cost_usd = estimate_cost_usd(settings, result.input_tokens, result.output_tokens)
@@ -276,11 +296,19 @@ def _finalize(settings: Settings, trace: RunTrace, result: AgentResult, question
     return result
 
 
-def _record_messages(trace: RunTrace, result: AgentResult, messages: list[BaseMessage]) -> None:
+def _policy_ref(runtime: AgentRuntime) -> str | None:
+    guard = runtime.input_guard or runtime.tool_guard
+    return guard.policy.ref if guard else None
+
+
+def _record_messages(trace: RunTrace, result: AgentResult, messages: list[BaseMessage],
+                     decisions: list | None = None) -> None:
     """Turn the agent's message history into trace events, tool calls and token totals.
 
+    Each tool call is followed by its guardrail decision, then its result.
     These events are reconstructed after the run, so they carry order but no timing.
     """
+    by_call = {d.tool_call_id: d for d in (decisions or []) if d.tool_call_id}
     for msg in messages:
         if isinstance(msg, AIMessage):
             usage = msg.usage_metadata or {}
@@ -289,6 +317,8 @@ def _record_messages(trace: RunTrace, result: AgentResult, messages: list[BaseMe
             for call in msg.tool_calls:
                 result.tool_calls.append({"id": call["id"], "name": call["name"], "args": call["args"]})
                 trace.add_event("tool_call", timed=False, tool=call["name"], args=call["args"], tool_call_id=call["id"])
+                if call["id"] in by_call:
+                    trace.add_event("guardrail", timed=False, **by_call.pop(call["id"]).to_dict())
             if msg.content or not msg.tool_calls:
                 trace.add_event("llm_message", timed=False, content=_text(msg.content), usage=usage)
         elif isinstance(msg, ToolMessage):
@@ -299,9 +329,19 @@ def _record_messages(trace: RunTrace, result: AgentResult, messages: list[BaseMe
                 tool=msg.name,
                 tool_call_id=msg.tool_call_id,
                 status=getattr(msg, "status", "success"),
+                blocked=_is_blocked(output),
                 output_preview=output[:TOOL_OUTPUT_PREVIEW_CHARS],
                 output_chars=len(output),
             )
+
+
+def _is_blocked(output: str) -> bool:
+    if not output.startswith('{"status": "blocked"'):
+        return False
+    try:
+        return json.loads(output).get("status") == "blocked"
+    except ValueError:
+        return False
 
 
 def _final_answer(messages: list[BaseMessage]) -> str:

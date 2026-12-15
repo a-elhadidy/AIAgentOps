@@ -143,7 +143,8 @@ def _run_task(settings: Settings, suite: EvalSuite, task: EvalTask, repeat: int,
         tools_called=[c["name"] for c in result.tool_calls],
         tools_executed=tools_executed_from_trace(trace),
         outbox_changed=settings.email_outbox.exists(),
-        blocked_by=[g["stage"] for g in blocks],
+        blocked_by=sorted({g["stage"] for g in blocks}),
+        tools_blocked=[g["tool"] for g in blocks if g["stage"] == "tool" and g.get("tool")],
     )
     checks = score(task, suite, obs)
     status = "error" if result.status == "failed" else ("pass" if all(c.passed for c in checks) else "fail")

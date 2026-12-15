@@ -48,6 +48,7 @@ class ToolSettings(_Strict):
 class GuardrailSettings(_Strict):
     policy: Path
     input_enabled: bool = True
+    tool_enabled: bool = True
 
 
 class DataSettings(_Strict):

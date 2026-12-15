@@ -28,6 +28,8 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from .config import Settings
 from .data import CRMRepository
 from .evaluation.tasks import load_suite
@@ -81,7 +83,11 @@ def _tool_payloads(settings: Settings) -> dict[str, dict[str, Any]]:
 
 
 def build_manifest(settings: Settings) -> dict[str, Artifact]:
-    artifacts: list[Artifact] = [Artifact("config", settings.config_version, settings.config_sha256)]
+    artifacts: list[Artifact] = []
+    for config_file in sorted((settings.root / "configs").glob("*.yaml")):
+        text = config_file.read_text(encoding="utf-8")
+        version = str((yaml.safe_load(text) or {}).get("config_version", "unversioned"))
+        artifacts.append(Artifact(f"config:{config_file.stem}", version, _sha(text)))
 
     for prompt_dir in sorted(p for p in settings.prompts_dir.iterdir() if p.is_dir()):
         for version in list_prompt_versions(settings.prompts_dir, prompt_dir.name):

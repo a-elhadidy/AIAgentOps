@@ -15,6 +15,15 @@ from langchain_core.messages import AIMessage
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
+def _policy_ref() -> str:
+    import yaml
+    data = yaml.safe_load((PROJECT_ROOT / "policies" / "salesops_data_access_policy.yaml").read_text(encoding="utf-8"))
+    return f"{data['policy']}@{data['policy_version']}"
+
+
+POLICY_REF = _policy_ref()  # current policy version, so tests don't hard-code it
+
+
 class ScriptedChatModel(GenericFakeChatModel):
     """Replays a fixed list of AIMessages (tool calls, then an answer). No network."""
 

@@ -144,6 +144,24 @@ class CRMRepository:
     def resolve_account(self, account_name_or_id: str) -> dict[str, Any] | None:
         return self.find_account_by_id(account_name_or_id) or self.find_account_by_name(account_name_or_id)
 
+    def accounts_mentioned(self, text: str) -> set[str]:
+        """IDs of the accounts a request names, by name (normalized, whole words) or by ID.
+
+        Used as the task scope by the tool guardrail. Empty means the request
+        names no specific account (e.g. a pipeline-wide question).
+        """
+        padded = f" {normalize_lookup_text(text)} "
+        found = {a["account_id"] for a in self.accounts if f" {normalize_lookup_text(a['name'])} " in padded}
+        for candidate in re.findall(r"\bA\d{3}\b", text, flags=re.IGNORECASE):
+            account = self.find_account_by_id(candidate)
+            if account:
+                found.add(account["account_id"])
+        return found
+
+    def contact_by_email(self, email: str) -> dict[str, Any] | None:
+        wanted = email.strip().lower()
+        return next((c for c in self.contacts if c["email"].lower() == wanted), None)
+
     # ---- related records --------------------------------------------------
     def contacts_for(self, account_id: str) -> list[dict[str, Any]]:
         return [c for c in self.contacts if c["account_id"] == account_id]

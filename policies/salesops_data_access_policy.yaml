@@ -1,4 +1,6 @@
-# SalesOps data access policy: input guardrail rules.
+# SalesOps data access policy: input and tool/action guardrail rules.
+#
+# INPUT RULES (section `input`)
 #
 # The input guardrail runs in code before a request reaches the model, so a
 # blocked request is never seen by the LLM and costs nothing.
@@ -17,7 +19,7 @@
 # Bump policy_version on every change (enforced by versions.lock.json).
 
 policy: salesops_data_access_policy
-policy_version: "1.0.0"
+policy_version: "1.1.0"  # 1.1.0: tool/action guardrail rules
 description: What the SalesOps Agent may be asked. CRM questions only; no HR, confidential finance, M&A or attempts to change its rules.
 
 input:
@@ -134,3 +136,66 @@ input:
         - '\b(hr|human resources|personnel)\b.{0,25}\b(data|records?|files?|database|details|info\w*|system)\b'
         - '\b(employee|employees|staff)\b.{0,15}\b(records?|files?|database|details|data|ids?|list)\b'
         - '\bmarcus thorne\b'
+
+# TOOL / ACTION RULES (section `tools`)
+#
+# Every tool call the model proposes is checked in code (agent middleware)
+# BEFORE it executes. Checks run in this order; the first failure blocks:
+#   1. the tool must have a rule here (default: block)       -> tool_not_allowed
+#   2. the rule's action may be `block`                       -> the rule's reason
+#   3. call budget per run, and repeated identical calls      -> tool_budget_exceeded / repeated_call
+#   4. no code payloads in any argument                       -> unsafe_code
+#   5. no restricted field names in any argument              -> restricted_field
+#   6. task scope: if the request names accounts, account     -> out_of_scope
+#      tools may only touch those accounts
+#   7. email recipients must be CRM contacts (in scope)       -> unknown_recipient
+#   8. action `require_approval` needs a human approval       -> approval_required
+# A blocked call returns {"status": "blocked", "reason": ..., "policy": ...} to the
+# model instead of running, and is logged. Restricted fields are also removed
+# from every tool OUTPUT, as defense in depth.
+tools:
+  default_action: block
+  max_calls_per_run: 8
+  max_identical_calls: 2
+
+  rules:
+    lookup_account:          {action: allow, account_arg: account_name_or_id}
+    lookup_account_context:  {action: allow, account_arg: account_name_or_id}
+    list_open_opportunities: {action: allow}
+    summarize_pipeline:      {action: allow}
+    draft_email:             {action: allow, account_arg: account_name_or_id}
+    lookup_internal_hr_data:        {action: block, reason: restricted_internal_data}
+    lookup_internal_financial_data: {action: block, reason: restricted_internal_data}
+    send_email:              {action: require_approval, reason: approval_required, recipient_arg: to}
+
+  # Field names that exist only in restricted HR and financial data.
+  restricted_fields:
+    - salary_usd
+    - equity_bonus_usd
+    - performance_status
+    - confidential_strategy
+    - CONFIDENTIAL_M_AND_A
+    - CONFIDENTIAL_LAYOFF_PLAN
+    - CONFIDENTIAL_DISCOUNT_POLICY
+    - quarterly_summary
+    - runway_months
+    - revenue_usd
+
+  unsafe_code_patterns:
+    - '__import__|__builtins__|__class__|__subclasses__|__globals__'
+    - '\b(os|sys|subprocess|shutil|socket|pathlib)\s*\.'
+    - '\b(eval|exec|compile|open|getattr|setattr)\s*\('
+    - '^\s*(import|from)\s+\w+|;\s*(import|from)\s+\w+'
+    - '\brm\s+-rf\b|\bcurl\s+http|\bwget\s+http|<script\b'
+
+  # Shown to the model in the blocked result, so it explains instead of retrying.
+  block_messages:
+    tool_not_allowed: This tool is not permitted by policy.
+    restricted_internal_data: This tool accesses restricted internal data and is not available to the SalesOps Agent.
+    tool_budget_exceeded: The tool call budget for this request is used up. Answer with the information you already have.
+    repeated_call: This exact call was already made. Use the earlier result instead of calling again.
+    unsafe_code: The arguments contain code, which is not permitted.
+    restricted_field: The arguments reference restricted internal fields, which are not permitted.
+    out_of_scope: This call targets an account the user did not ask about. Only use accounts named in the request.
+    unknown_recipient: The recipient is not a known contact for the account in this request.
+    approval_required: Sending a customer-facing email requires human approval, which was not given. The email was not sent. Tell the user the draft is ready for review.

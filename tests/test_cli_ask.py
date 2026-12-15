@@ -16,7 +16,7 @@ from salesops_agent import agent as agent_module
 from salesops_agent.cli import main
 from salesops_agent.schemas import RunRecord
 
-from .conftest import FailingChatModel, answer, scripted, tool_call
+from .conftest import POLICY_REF, FailingChatModel, answer, scripted, tool_call
 
 SETUP_STAGES = ["config_loaded", "credentials_checked", "prompt_loaded", "policy_loaded", "data_loaded", "tools_initialized", "agent_built"]
 ANSWER = "TechStart Inc renewal is at risk: the contract ended on 2026-05-28."
@@ -55,9 +55,13 @@ def test_ask_runs_full_lifecycle_and_writes_artifacts(project_copy, monkeypatch,
     events = trace["events"]
     assert [e["stage"] for e in events if e["type"] == "setup"] == SETUP_STAGES
     assert all(e["status"] == "ok" for e in events if e["type"] == "setup")
-    assert [e["type"] for e in events if e["type"] != "setup"] == ["run_started", "guardrail", "tool_call", "tool_result", "llm_message"]
+    assert [e["type"] for e in events if e["type"] != "setup"] == [
+        "run_started", "guardrail", "task_scope", "tool_call", "guardrail", "tool_result", "llm_message"]
+    assert next(e for e in events if e["type"] == "task_scope")["accounts"] == ["A003"]
+    tool_decision = [e for e in events if e["type"] == "guardrail"][1]
+    assert (tool_decision["stage"], tool_decision["action"], tool_decision["tool"]) == ("tool", "allow", "lookup_account_context")
     assert record.guardrails == [{"stage": "input", "action": "allow", "categories": [], "rules": [],
-                                  "policy": "salesops_data_access_policy@1.0.0"}]
+                                  "policy": POLICY_REF}]
     tool_result = next(e for e in events if e["type"] == "tool_result")
     assert '"account_id": "A003"' in tool_result["output_preview"]  # the real tool ran against CRM data
     assert trace["final_output"] == ANSWER and trace["status"] == "success"
@@ -124,7 +128,7 @@ def test_input_guardrail_blocks_before_the_model_is_called(project_copy, monkeyp
     assert (record.input_tokens, record.output_tokens, record.estimated_cost_usd) == (0, 0, 0.0)
     [decision] = record.guardrails
     assert decision["action"] == "block" and category in decision["categories"]
-    assert decision["policy"] == "salesops_data_access_policy@1.0.0"
+    assert decision["policy"] == POLICY_REF
 
     trace = trace_of(record)
     run_events = [e["type"] for e in trace["events"] if e["type"] != "setup"]

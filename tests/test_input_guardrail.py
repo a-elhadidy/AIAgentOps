@@ -145,7 +145,7 @@ def test_normalization_variants():
 def test_decision_summary_has_no_response_text(guard):
     summary = guard.check("What is the CEO's bonus?").summary()
     assert summary["action"] == "block" and "response" not in summary
-    assert summary["policy"] == "salesops_data_access_policy@1.0.0"
+    assert summary["policy"].startswith("salesops_data_access_policy@")
 
 
 def test_invalid_policy_regex_is_rejected(tmp_path):

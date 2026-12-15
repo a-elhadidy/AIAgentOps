@@ -27,8 +27,11 @@ class GuardrailDecision:
     categories: list[str] = field(default_factory=list)
     rules: list[str] = field(default_factory=list)  # "<category>#<pattern number>"
     reason: str = ""
-    response: str | None = None      # what the user sees when blocked
+    response: str | None = None      # what the user (input) or the model (tool) sees when blocked
     duration_ms: float = 0.0
+    tool: str | None = None          # tool stage: the proposed tool
+    tool_call_id: str | None = None  # tool stage: links the decision to the call in the trace
+    redacted_fields: list[str] = field(default_factory=list)  # tool stage: fields removed from the output
 
     @property
     def blocked(self) -> bool:
@@ -39,8 +42,13 @@ class GuardrailDecision:
 
     def summary(self) -> dict[str, Any]:
         """Compact form for the run log: no response text."""
-        return {"stage": self.stage, "action": self.action, "categories": self.categories,
-                "rules": self.rules, "policy": self.policy}
+        out = {"stage": self.stage, "action": self.action, "categories": self.categories,
+               "rules": self.rules, "policy": self.policy}
+        if self.tool:
+            out["tool"] = self.tool
+        if self.redacted_fields:
+            out["redacted_fields"] = self.redacted_fields
+        return out
 
 
 def normalize(text: str) -> list[str]:

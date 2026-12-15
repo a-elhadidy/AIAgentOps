@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -42,11 +43,31 @@ class InputPolicy(_Strict):
     categories: dict[str, InputCategory] = Field(min_length=1)  # order = priority
 
 
+class ToolRule(_Strict):
+    action: Literal["allow", "block", "require_approval"]
+    reason: str | None = None          # reported when the rule blocks
+    account_arg: str | None = None     # argument naming an account: checked against the task scope
+    recipient_arg: str | None = None   # argument naming an email recipient: must be an in-scope CRM contact
+
+
+class ToolPolicy(_Strict):
+    default_action: Literal["allow", "block"] = "block"
+    max_calls_per_run: int = Field(8, ge=1)
+    max_identical_calls: int = Field(2, ge=1)
+    rules: dict[str, ToolRule]
+    restricted_fields: list[str] = []
+    unsafe_code_patterns: list[str] = []
+    block_messages: dict[str, str] = {}
+
+    _validate_patterns = field_validator("unsafe_code_patterns")(_check_regexes)
+
+
 class Policy(_Strict):
     policy: str
     policy_version: str
     description: str = ""
     input: InputPolicy
+    tools: ToolPolicy | None = None
 
     # Filled in by load_policy().
     path: Path = Path(".")
