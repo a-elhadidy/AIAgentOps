@@ -1,7 +1,7 @@
 """Command-line entry point: ``uv run salesops-agent <command>``.
 
 Commands:
-    ask "<question>"   run the agent once and print the answer
+    ask "<question>"   run the agent once and print the answer (use "-" to read stdin)
     info               show versions, enabled tools and data counts (no LLM call)
     versions           check versioned artifacts against versions.lock.json
                        (--update re-locks after a version bump and exports schemas/)
@@ -26,9 +26,11 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     ask = sub.add_parser("ask", help="Ask the agent a question")
-    ask.add_argument("question", help="The question or instruction for the agent")
+    ask.add_argument("question", help='The question or instruction for the agent ("-" reads it from stdin)')
+    ask.add_argument("--prompt-version", help="Use this prompt version instead of the one in config (e.g. v1)")
     ask.add_argument("--task-id", help="Optional task ID recorded in logs and traces")
     ask.add_argument("--json", action="store_true", help="Print the full run result as JSON")
+    ask.add_argument("-v", "--verbose", action="store_true", help="Print each setup stage to stderr")
 
     sub.add_parser("info", help="Show versions, enabled tools and data counts")
 
@@ -39,24 +41,56 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+EXIT_OK, EXIT_RUN_FAILED, EXIT_SETUP_FAILED = 0, 1, 2
+
+
 def _cmd_ask(args: argparse.Namespace) -> int:
-    from .agent import build_agent, run_agent  # imported lazily: pulls in LangChain
+    from .agent import AgentSetupError, build_agent, record_setup_failure, run_agent  # lazy: pulls in LangChain
+
+    question = sys.stdin.read().strip() if args.question == "-" else args.question.strip()
+    if not question:
+        print("Error: the question is empty.", file=sys.stderr)
+        return EXIT_SETUP_FAILED
 
     settings = load_settings(args.config)
+    if args.prompt_version:
+        settings.prompt.version = args.prompt_version
     configure_logging(settings.logs_dir)
-    runtime = build_agent(settings)
-    result = run_agent(runtime, args.question, task_id=args.task_id)
 
-    if args.json:
+    try:
+        runtime = build_agent(settings)
+    except AgentSetupError as exc:
+        result = record_setup_failure(settings, question, exc, task_id=args.task_id)
+        _print_setup(exc.stages, verbose=True)  # always show where setup stopped
+        _print_result(result, as_json=args.json)
+        return EXIT_SETUP_FAILED
+
+    _print_setup(runtime.setup, args.verbose)
+    result = run_agent(runtime, question, task_id=args.task_id)
+    _print_result(result, as_json=args.json)
+    return EXIT_OK if result.status == "success" else EXIT_RUN_FAILED
+
+
+def _print_setup(stages: list[dict], verbose: bool) -> None:
+    if not verbose:
+        return
+    for st in stages:
+        details = {k: v for k, v in st.items() if k not in ("stage", "status", "duration_ms")}
+        duration = f"{st['duration_ms']:>7.1f} ms" if "duration_ms" in st else " " * 10
+        print(f"[setup] {st['status']:<6} {st['stage']:<20} {duration}  {json.dumps(details, default=str)}",
+              file=sys.stderr)
+
+
+def _print_result(result, *, as_json: bool) -> None:
+    if as_json:
         print(json.dumps(result.__dict__, indent=2, default=str))
     elif result.status == "success":
-        print(result.answer)
+        print(result.answer, flush=True)  # answer first, then the run summary on stderr
         print(f"\n[run {result.run_id} | {result.latency_ms:.0f} ms | "
               f"tools: {', '.join(c['name'] for c in result.tool_calls) or 'none'} | "
               f"est. ${result.estimated_cost_usd or 0:.6f} | trace: {result.trace_path}]", file=sys.stderr)
     else:
         print(f"Run {result.run_id} failed: {result.failure_reason}\nTrace: {result.trace_path}", file=sys.stderr)
-    return 0 if result.status == "success" else 1
 
 
 def _cmd_info(args: argparse.Namespace) -> int:

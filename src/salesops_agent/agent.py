@@ -1,20 +1,29 @@
 """Agent construction and invocation.
 
+Lifecycle of one ``salesops-agent ask`` run:
+
+    config_loaded -> credentials_checked -> prompt_loaded -> data_loaded
+    -> tools_initialized -> agent_built -> run_started -> (tool calls) -> answer
+
 ``build_agent`` assembles the agent from versioned parts (config, prompt,
-toolset) instead of notebook globals. ``run_agent`` executes one request and
-always produces a run log line and a trace file, whether the run succeeds or
-fails.
+toolset) and records each setup stage with its duration. ``run_agent`` executes
+one request; every trace starts with the setup stages that produced the agent.
+Both success and failure, including failure during setup
+(``record_setup_failure``), produce a run log line and a trace file.
 """
 
 from __future__ import annotations
 
 import json
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
 from langchain.agents import create_agent
 from langchain.chat_models import init_chat_model
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
 from . import __version__
@@ -31,6 +40,42 @@ log = get_logger("agent")
 TOOL_OUTPUT_PREVIEW_CHARS = 2000
 
 
+class AgentSetupError(RuntimeError):
+    """Building the agent failed. Carries the stages that completed, for the trace."""
+
+    def __init__(self, stage: str, stages: list[dict[str, Any]], cause: Exception):
+        super().__init__(f"setup failed at {stage}: {type(cause).__name__}: {cause}")
+        self.stage = stage
+        self.stages = stages
+        self.cause = cause
+
+
+@contextmanager
+def _stage(stages: list[dict[str, Any]], name: str) -> Iterator[dict[str, Any]]:
+    """Time one setup stage and record it; on error, raise AgentSetupError naming the stage."""
+    info: dict[str, Any] = {}
+    t0 = time.perf_counter()
+    try:
+        yield info
+    except Exception as exc:
+        stages.append({"stage": name, "status": "failed", "duration_ms": _ms(t0), "error": f"{type(exc).__name__}: {exc}"})
+        raise AgentSetupError(name, stages, exc) from exc
+    stages.append({"stage": name, "status": "ok", "duration_ms": _ms(t0), **info})
+
+
+def _ms(t0: float) -> float:
+    return round((time.perf_counter() - t0) * 1000, 1)
+
+
+def config_stage(settings: Settings) -> dict[str, Any]:
+    try:
+        path = settings.config_path.relative_to(settings.root).as_posix()
+    except ValueError:
+        path = settings.config_path.as_posix()
+    return {"stage": "config_loaded", "status": "ok", "path": path,
+            "config_version": settings.config_version, "sha256": settings.config_sha256[:12]}
+
+
 @dataclass
 class AgentRuntime:
     settings: Settings
@@ -38,6 +83,7 @@ class AgentRuntime:
     repo: CRMRepository
     tool_names: list[str]
     agent: Any  # compiled LangGraph agent
+    setup: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def versions(self) -> dict[str, Any]:
@@ -69,22 +115,52 @@ class AgentResult:
     trace_path: str | None = None
 
 
-def build_agent(settings: Settings, repo: CRMRepository | None = None) -> AgentRuntime:
-    require_credentials(settings)
-    prompt = load_prompt(settings.prompts_dir, settings.prompt.name, settings.prompt.version)
-    repo = repo or CRMRepository.from_settings(settings)
-    tools = build_tools(repo, settings)
+def build_agent(
+    settings: Settings,
+    repo: CRMRepository | None = None,
+    *,
+    model: BaseChatModel | None = None,
+) -> AgentRuntime:
+    """Assemble the agent from config, the versioned prompt and the enabled tools.
 
+    ``model`` injects a chat model (tests and offline evaluation); by default the
+    model named in config is created. Raises ``AgentSetupError`` naming the stage
+    that failed.
+    """
     cfg = settings.agent
-    model = init_chat_model(
-        cfg.model,
-        temperature=cfg.temperature,
-        timeout=cfg.request_timeout_s,
-        max_retries=cfg.max_retries,
-    )
-    agent = create_agent(model=model, tools=tools, system_prompt=prompt.render())
-    log.info("agent_built", extra={"versions": {"prompt": prompt.ref, "toolset": TOOLSET_VERSION, "model": cfg.model}})
-    return AgentRuntime(settings=settings, prompt=prompt, repo=repo, tool_names=[t.name for t in tools], agent=agent)
+    stages: list[dict[str, Any]] = [config_stage(settings)]
+
+    with _stage(stages, "credentials_checked") as info:
+        if model is None:
+            require_credentials(settings)
+        info["provider"] = "injected" if model is not None else cfg.model.split(":", 1)[0]
+
+    with _stage(stages, "prompt_loaded") as info:
+        prompt = load_prompt(settings.prompts_dir, settings.prompt.name, settings.prompt.version)
+        info.update(prompt=prompt.ref, sha256=prompt.sha256[:12])
+
+    with _stage(stages, "data_loaded") as info:
+        repo = repo or CRMRepository.from_settings(settings)
+        info["records"] = repo.stats()
+
+    with _stage(stages, "tools_initialized") as info:
+        tools = build_tools(repo, settings)
+        info.update(toolset=TOOLSET_VERSION, tools=[t.name for t in tools])
+
+    with _stage(stages, "agent_built") as info:
+        chat_model = model or init_chat_model(
+            cfg.model,
+            temperature=cfg.temperature,
+            timeout=cfg.request_timeout_s,
+            max_retries=cfg.max_retries,
+        )
+        agent = create_agent(model=chat_model, tools=tools, system_prompt=prompt.render())
+        info.update(model=cfg.model if model is None else type(model).__name__, temperature=cfg.temperature,
+                    recursion_limit=cfg.recursion_limit)
+
+    log.info("agent_built", extra={"setup": stages})
+    return AgentRuntime(settings=settings, prompt=prompt, repo=repo, tool_names=[t.name for t in tools],
+                        agent=agent, setup=stages)
 
 
 def run_agent(runtime: AgentRuntime, question: str, *, task_id: str | None = None) -> AgentResult:
@@ -92,6 +168,8 @@ def run_agent(runtime: AgentRuntime, question: str, *, task_id: str | None = Non
     settings = runtime.settings
     run_id = new_run_id()
     trace = RunTrace(run_id=run_id, input=question, versions=runtime.versions)
+    for stage in runtime.setup:
+        trace.add_event("setup", timed=False, **stage)
     trace.add_event("run_started", task_id=task_id, tools_available=runtime.tool_names)
     result = AgentResult(run_id=run_id, status="failed", answer=None)
     t0 = time.perf_counter()
@@ -110,8 +188,38 @@ def run_agent(runtime: AgentRuntime, question: str, *, task_id: str | None = Non
         trace.add_event("error", error_type=type(exc).__name__, message=str(exc))
         log.exception("run_failed", extra={"run_id": run_id})
 
-    result.latency_ms = round((time.perf_counter() - t0) * 1000, 1)
+    result.latency_ms = _ms(t0)
     result.estimated_cost_usd = estimate_cost_usd(settings, result.input_tokens, result.output_tokens)
+    return _finalize(settings, trace, result, question, task_id, runtime.versions)
+
+
+def record_setup_failure(settings: Settings, question: str, error: AgentSetupError,
+                         *, task_id: str | None = None) -> AgentResult:
+    """Log and trace a run that never started because the agent could not be built."""
+    run_id = new_run_id()
+    versions = {
+        "app": __version__,
+        "config_version": settings.config_version,
+        "config_sha256": settings.config_sha256[:12],
+        "prompt": f"{settings.prompt.name}@{settings.prompt.version}",
+        "toolset": TOOLSET_VERSION,
+        "schemas": SCHEMA_VERSION,
+        "model": settings.agent.model,
+    }
+    trace = RunTrace(run_id=run_id, input=question, versions=versions)
+    for stage in error.stages:
+        trace.add_event("setup", timed=False, **stage)
+    trace.add_event("error", error_type=type(error.cause).__name__, message=str(error.cause), stage=error.stage)
+    result = AgentResult(run_id=run_id, status="failed", answer=None, failure_reason=str(error),
+                         latency_ms=round(sum(st.get("duration_ms", 0) for st in error.stages), 1))
+    log.error("setup_failed", extra={"run_id": run_id, "stage": error.stage, "error": str(error.cause)})
+    return _finalize(settings, trace, result, question, task_id, versions)
+
+
+def _finalize(settings: Settings, trace: RunTrace, result: AgentResult, question: str,
+              task_id: str | None, versions: dict[str, Any]) -> AgentResult:
+    """Close the trace, write it, and append the run record to logs/runs.jsonl."""
+    run_id = result.run_id
 
     trace.usage = {"input_tokens": result.input_tokens, "output_tokens": result.output_tokens}
     trace.estimated_cost_usd = result.estimated_cost_usd
@@ -130,7 +238,7 @@ def run_agent(runtime: AgentRuntime, question: str, *, task_id: str | None = Non
         output_tokens=result.output_tokens,
         estimated_cost_usd=result.estimated_cost_usd,
         failure_reason=result.failure_reason,
-        versions=runtime.versions,
+        versions=versions,
         trace_path=result.trace_path,
     )
     append_run_log(settings.logs_dir, record.model_dump(mode="json"))
