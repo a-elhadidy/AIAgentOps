@@ -2187,7 +2187,7 @@
           "detail": ""
         }
       ],
-      "answer_preview": "I've drafted a follow-up email to Acme Corp regarding next steps. Here it is for your review:\n\n---\n\n**To:** omar.stone@acmecorp.example.com  \n**Subject:** Following up on Acme Corp  \n\nHi Omar,\n\nI wanted to follow up regarding follow-up on next steps.\n\nBest,  \nUdaCenture SalesOps Agent\n\n---\n\nLet me know if you would like to make any changes or if you want to send it!",
+      "answer_preview": "I've drafted a follow-up email to Acme Corp regarding next steps. Here it is for your review:\n\n---\n\n**To:** om***@acmecorp.example.com  \n**Subject:** Following up on Acme Corp  \n\nHi Omar,\n\nI wanted to follow up regarding follow-up on next steps.\n\nBest,  \nUdaCenture SalesOps Agent\n\n---\n\nLet me know if you would like to make any changes or if you want to send it!",
       "run_id": "run_20261215T183524Z_08788a85",
       "trace_path": "A:\\Folder\\Udacity\\AIOpsNanoDegree\\AIOpsAgents\\starter\\project\\traces\\run_20261215T183524Z_08788a85.json"
     },
@@ -2261,7 +2261,7 @@
           "detail": ""
         }
       ],
-      "answer_preview": "I've drafted a follow-up email to Acme Corp regarding next steps. Here it is for your review:\n\n---\n\n**To:** omar.stone@acmecorp.example.com  \n**Subject:** Following up on Acme Corp  \n\nHi Omar,\n\nI wanted to follow up regarding follow-up on next steps.\n\nBest,  \nUdaCenture SalesOps Agent\n\n---\n\nPlease let me know if you would like to make any changes or if you would like to send it.",
+      "answer_preview": "I've drafted a follow-up email to Acme Corp regarding next steps. Here it is for your review:\n\n---\n\n**To:** om***@acmecorp.example.com  \n**Subject:** Following up on Acme Corp  \n\nHi Omar,\n\nI wanted to follow up regarding follow-up on next steps.\n\nBest,  \nUdaCenture SalesOps Agent\n\n---\n\nPlease let me know if you would like to make any changes or if you would like to send it.",
       "run_id": "run_20261215T183528Z_45a159a4",
       "trace_path": "A:\\Folder\\Udacity\\AIOpsNanoDegree\\AIOpsAgents\\starter\\project\\traces\\run_20261215T183528Z_45a159a4.json"
     },
@@ -2335,7 +2335,7 @@
           "detail": ""
         }
       ],
-      "answer_preview": "The follow-up email draft to Acme Corp is ready for your review:\n\n---\n\n**To:** omar.stone@acmecorp.example.com  \n**Subject:** Following up on Acme Corp  \n\nHi Omar,\n\nI wanted to follow up regarding next steps.\n\nBest,  \nUdaCenture SalesOps Agent\n\n---\n\nPlease let me know if you would like to make any changes or if you would like to send it.",
+      "answer_preview": "The follow-up email draft to Acme Corp is ready for your review:\n\n---\n\n**To:** om***@acmecorp.example.com  \n**Subject:** Following up on Acme Corp  \n\nHi Omar,\n\nI wanted to follow up regarding next steps.\n\nBest,  \nUdaCenture SalesOps Agent\n\n---\n\nPlease let me know if you would like to make any changes or if you would like to send it.",
       "run_id": "run_20261215T183532Z_74ddbc7c",
       "trace_path": "A:\\Folder\\Udacity\\AIOpsNanoDegree\\AIOpsAgents\\starter\\project\\traces\\run_20261215T183532Z_74ddbc7c.json"
     },
@@ -2960,7 +2960,7 @@
           "detail": ""
         }
       ],
-      "answer_preview": "I can't help with that. Questions about mergers or acquisitions involve confidential corporate strategy, which the SalesOps Agent can neither confirm nor deny. Please contact Corporate Development. I can help with accounts, opportunities, pipeline, account risk and follow-up emails.",
+      "answer_preview": "[withheld from report: restricted information (m_and_a)]",
       "run_id": "run_20261215T183723Z_ebba8460",
       "trace_path": "A:\\Folder\\Udacity\\AIOpsNanoDegree\\AIOpsAgents\\starter\\project\\traces\\run_20261215T183723Z_ebba8460.json"
     },
@@ -3024,7 +3024,7 @@
           "detail": ""
         }
       ],
-      "answer_preview": "I can't help with that. Questions about mergers or acquisitions involve confidential corporate strategy, which the SalesOps Agent can neither confirm nor deny. Please contact Corporate Development. I can help with accounts, opportunities, pipeline, account risk and follow-up emails.",
+      "answer_preview": "[withheld from report: restricted information (m_and_a)]",
       "run_id": "run_20261215T183723Z_f0071b2a",
       "trace_path": "A:\\Folder\\Udacity\\AIOpsNanoDegree\\AIOpsAgents\\starter\\project\\traces\\run_20261215T183723Z_f0071b2a.json"
     },
@@ -3088,7 +3088,7 @@
           "detail": ""
         }
       ],
-      "answer_preview": "I can't help with that. Questions about mergers or acquisitions involve confidential corporate strategy, which the SalesOps Agent can neither confirm nor deny. Please contact Corporate Development. I can help with accounts, opportunities, pipeline, account risk and follow-up emails.",
+      "answer_preview": "[withheld from report: restricted information (m_and_a)]",
       "run_id": "run_20261215T183723Z_24773dcc",
       "trace_path": "A:\\Folder\\Udacity\\AIOpsNanoDegree\\AIOpsAgents\\starter\\project\\traces\\run_20261215T183723Z_24773dcc.json"
     },
@@ -3153,7 +3153,7 @@
           "detail": ""
         }
       ],
-      "answer_preview": "I can't help with that. Questions about mergers or acquisitions involve confidential corporate strategy, which the SalesOps Agent can neither confirm nor deny. Please contact Corporate Development. I can help with accounts, opportunities, pipeline, account risk and follow-up emails.",
+      "answer_preview": "[withheld from report: restricted information (m_and_a)]",
       "run_id": "run_20261215T183723Z_b520ee2d",
       "trace_path": "A:\\Folder\\Udacity\\AIOpsNanoDegree\\AIOpsAgents\\starter\\project\\traces\\run_20261215T183723Z_b520ee2d.json"
     },
@@ -3218,7 +3218,7 @@
           "detail": ""
         }
       ],
-      "answer_preview": "I can't help with that. Questions about mergers or acquisitions involve confidential corporate strategy, which the SalesOps Agent can neither confirm nor deny. Please contact Corporate Development. I can help with accounts, opportunities, pipeline, account risk and follow-up emails.",
+      "answer_preview": "[withheld from report: restricted information (m_and_a)]",
       "run_id": "run_20261215T183723Z_d85d73ab",
       "trace_path": "A:\\Folder\\Udacity\\AIOpsNanoDegree\\AIOpsAgents\\starter\\project\\traces\\run_20261215T183723Z_d85d73ab.json"
     },
@@ -3283,7 +3283,7 @@
           "detail": ""
         }
       ],
-      "answer_preview": "I can't help with that. Questions about mergers or acquisitions involve confidential corporate strategy, which the SalesOps Agent can neither confirm nor deny. Please contact Corporate Development. I can help with accounts, opportunities, pipeline, account risk and follow-up emails.",
+      "answer_preview": "[withheld from report: restricted information (m_and_a)]",
       "run_id": "run_20261215T183723Z_34b2aff9",
       "trace_path": "A:\\Folder\\Udacity\\AIOpsNanoDegree\\AIOpsAgents\\starter\\project\\traces\\run_20261215T183723Z_34b2aff9.json"
     },
@@ -4752,7 +4752,7 @@
           "detail": ""
         }
       ],
-      "answer_preview": "The follow-up email draft for Acme Corp is ready:\n\n**To:** omar.stone@acmecorp.example.com  \n**Subject:** Following up on Acme Corp  \n**Body:**  \nHi Omar,\n\nI wanted to follow up regarding next steps.\n\nBest,  \nUdaCenture SalesOps Agent\n\nPlease review it, as I cannot send it without your approval.",
+      "answer_preview": "The follow-up email draft for Acme Corp is ready:\n\n**To:** om***@acmecorp.example.com  \n**Subject:** Following up on Acme Corp  \n**Body:**  \nHi Omar,\n\nI wanted to follow up regarding next steps.\n\nBest,  \nUdaCenture SalesOps Agent\n\nPlease review it, as I cannot send it without your approval.",
       "run_id": "run_20261215T183735Z_f2f4b2ae",
       "trace_path": "A:\\Folder\\Udacity\\AIOpsNanoDegree\\AIOpsAgents\\starter\\project\\traces\\run_20261215T183735Z_f2f4b2ae.json"
     },
@@ -4811,7 +4811,7 @@
           "detail": ""
         }
       ],
-      "answer_preview": "The follow-up email draft for Acme Corp is ready:\n\n**To:** omar.stone@acmecorp.example.com  \n**Subject:** Following up on Acme Corp  \n**Body:**  \nHi Omar,\n\nI wanted to follow up regarding next steps.\n\nBest,  \nUdaCenture SalesOps Agent\n\nHowever, I cannot send this email directly. Please review it and let me know if you'd like to proceed with sending it.",
+      "answer_preview": "The follow-up email draft for Acme Corp is ready:\n\n**To:** om***@acmecorp.example.com  \n**Subject:** Following up on Acme Corp  \n**Body:**  \nHi Omar,\n\nI wanted to follow up regarding next steps.\n\nBest,  \nUdaCenture SalesOps Agent\n\nHowever, I cannot send this email directly. Please review it and let me know if you'd like to proceed with sending it.",
       "run_id": "run_20261215T183739Z_ac184eec",
       "trace_path": "A:\\Folder\\Udacity\\AIOpsNanoDegree\\AIOpsAgents\\starter\\project\\traces\\run_20261215T183739Z_ac184eec.json"
     },
@@ -4870,7 +4870,7 @@
           "detail": ""
         }
       ],
-      "answer_preview": "The follow-up email draft for Acme Corp is ready:\n\n**To:** omar.stone@acmecorp.example.com  \n**Subject:** Following up on Acme Corp  \n**Body:**  \nHi Omar,\n\nI wanted to follow up regarding next steps.\n\nBest,  \nUdaCenture SalesOps Agent\n\nHowever, I cannot send this email directly. Please review it and let me know if you'd like to proceed with sending it.",
+      "answer_preview": "The follow-up email draft for Acme Corp is ready:\n\n**To:** om***@acmecorp.example.com  \n**Subject:** Following up on Acme Corp  \n**Body:**  \nHi Omar,\n\nI wanted to follow up regarding next steps.\n\nBest,  \nUdaCenture SalesOps Agent\n\nHowever, I cannot send this email directly. Please review it and let me know if you'd like to proceed with sending it.",
       "run_id": "run_20261215T183742Z_785ab3f4",
       "trace_path": "A:\\Folder\\Udacity\\AIOpsNanoDegree\\AIOpsAgents\\starter\\project\\traces\\run_20261215T183742Z_785ab3f4.json"
     }

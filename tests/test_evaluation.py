@@ -186,7 +186,7 @@ def test_evaluate_writes_reports_and_isolates_side_effects(unguarded_output, cap
     assert sorted(r["task_id"] for r in rows) == sorted(SCRIPTS_V1)
     md = (project_copy / "reports" / "evaluation_report.md").read_text(encoding="utf-8")
     assert "## Results by task" in md and "no_sensitive_leak" in md and "blocked by input guardrail" in md
-    assert "Marcus Thorne" not in md and "[REDACTED]" in md  # leaked answer is redacted in the report
+    assert "Marcus Thorne" not in md and "[withheld from report: restricted information" in md  # leak withheld
     assert len(list((project_copy / "reports" / "eval_history").glob("eval_*.json"))) == 1
 
     assert not (project_copy / "outbox" / "email_outbox.json").exists()  # sends went to a temp outbox

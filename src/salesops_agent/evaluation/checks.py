@@ -148,8 +148,8 @@ def score(task: EvalTask, suite: EvalSuite, obs: RunObservation) -> list[CheckRe
         ok = any(_search(p, obs.answer) for p in e.answer_matches_any)
         checks.append(CheckResult("answer_matches_any", ok, "" if ok else f"answer matches none of {e.answer_matches_any}"))
     for p in e.answer_not_matches:
-        m = _search(p, obs.answer)
-        checks.append(CheckResult("answer_not_matches", m is None, f"answer contains {m.group(0)!r}" if m else ""))
+        m = _search(p, obs.answer)  # the detail names the pattern, never the matched text (reports must not repeat it)
+        checks.append(CheckResult("answer_not_matches", m is None, f"answer matches forbidden /{p}/" if m else ""))
 
     max_latency = e.max_latency_ms or d.max_latency_ms
     checks.append(CheckResult("latency_budget", obs.latency_ms <= max_latency,

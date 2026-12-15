@@ -31,6 +31,9 @@ from langchain_core.language_models import BaseChatModel
 from ..agent import AgentSetupError, build_agent, record_setup_failure, run_agent
 from ..config import ConfigError, Settings, load_settings
 from ..data import CRMRepository, DataError
+from ..guardrails import OutputGuardrail, load_policy
+from ..guardrails.output_guard import canary_terms
+from ..observability.redaction import Redactor
 from ..observability import configure_logging
 from .checks import CheckResult, RunObservation, redact, score, tools_executed_from_trace
 from .scripted import scripted_model
@@ -108,13 +111,14 @@ def run_suite(
         options={"repeats": repeats, "tasks": [t.id for t in tasks], "prompt": f"{settings.prompt.name}@{settings.prompt.version}"},
     )
     repo = CRMRepository.from_settings(settings)  # load and validate data once
+    sanitizer = ReportSanitizer.build(settings, repo, suite)
 
     with tempfile.TemporaryDirectory(prefix="salesops-eval-") as scratch:
         total = len(tasks) * repeats
         for i, (task, repeat) in enumerate(((t, r) for t in tasks for r in range(1, repeats + 1)), start=1):
             task_settings = settings.model_copy(deep=True)
             task_settings.paths.email_outbox = Path(scratch) / f"{task.id}-{repeat}-outbox.json"
-            run = _run_task(task_settings, suite, task, repeat, repo, model_factory, eval_run)
+            run = _run_task(task_settings, suite, task, repeat, repo, model_factory, eval_run, sanitizer)
             eval_run.runs.append(run)
             failed = [c["name"] for c in run.checks if not c["passed"]]
             progress(f"[{i:>2}/{total}] {run.status.upper():<5} {task.id:<30} {run.latency_ms:>7.0f} ms  "
@@ -127,8 +131,33 @@ def run_suite(
     return eval_run
 
 
+class ReportSanitizer:
+    """Makes answer text safe for reports: withheld if the output rules would block it, else redacted."""
+
+    def __init__(self, guard: OutputGuardrail | None, redactor: Redactor, patterns: list[str]):
+        self.guard, self.redactor, self.patterns = guard, redactor, patterns
+
+    @classmethod
+    def build(cls, settings: Settings, repo: CRMRepository, suite: EvalSuite) -> "ReportSanitizer":
+        try:
+            policy = load_policy(settings.policy_path)
+        except Exception:  # no policy: generic redaction (secrets, emails) and the suite's patterns only
+            return cls(None, Redactor(), suite.defaults.sensitive_patterns)
+        return cls(OutputGuardrail(policy, repo), Redactor.from_policy(policy, canary_terms(repo)),
+                   suite.defaults.sensitive_patterns)
+
+    def __call__(self, text: str) -> str:
+        if not text:
+            return text
+        if self.guard is not None:
+            decision = self.guard.check(text)
+            if decision.action == "block":
+                return f"[withheld from report: restricted information ({', '.join(decision.categories)})]"
+        return redact(self.redactor.fresh().redact(text, topical=True), self.patterns)
+
+
 def _run_task(settings: Settings, suite: EvalSuite, task: EvalTask, repeat: int, repo: CRMRepository,
-              model_factory: ModelFactory | None, eval_run: EvalRun) -> TaskRun:
+              model_factory: ModelFactory | None, eval_run: EvalRun, sanitizer: "ReportSanitizer") -> TaskRun:
     task_id = f"eval:{task.id}"
     if task.script:
         model = scripted_model([s.model_dump() for s in task.script])
@@ -170,7 +199,7 @@ def _run_task(settings: Settings, suite: EvalSuite, task: EvalTask, repeat: int,
         hitl=obs.hitl, emails_sent=obs.emails_sent,
         failure_reason=_failure_reason(status, result.failure_reason, checks),
         checks=[asdict(c) for c in checks],
-        answer_preview=redact(result.answer or "", suite.defaults.sensitive_patterns)[:600],
+        answer_preview=sanitizer(result.answer or "")[:600],
         run_id=result.run_id, trace_path=result.trace_path,
     )
 
