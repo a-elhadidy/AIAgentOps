@@ -1,7 +1,36 @@
-* 96ac7b6 (HEAD -> main) Document versioning rules and fix clone instructions
+* 4525d7d (HEAD -> main) Rewrite README for production readiness
+* d87ec6b (origin/main) Document the monitoring report
+* 61c4ee1 Generate the monitoring report
+* d445103 Add monitoring report over all runs
+* 477c914 Document logging and tracing
+* 758f7ad Add redacted run logs and traces as evidence
+* 98f8373 Sanitize evaluation reports; evaluate the live-traced agent
+* ddb61f9 Capture traces live and redact every log and trace
+* 1558bc9 Document the human-in-the-loop workflow and runtime control evidence
+* 82a020b Evaluate the HITL gate and runtime control evidence
+* 4a1f8b4 Add runtime control evidence to the evaluation suite
+* c834b30 Add human-in-the-loop approval gate for sending email
+* e196a35 Document output guardrails and sandboxed execution
+* 779179f Evaluate output guardrail, sandbox and prompt v2 (A/B)
+* 55412d3 Add sandboxed analysis tool, prompt v2 and computed tool facts
+* 3a70bfc Add output guardrail for final answers
+* b44336c Document tool and action guardrails and their results
+* ff98ad0 Evaluate tool guardrails
+* e47e53a Add tool and action guardrail middleware
+* 82762d0 Document input guardrails and post-guardrail results
+* 81af9ec Evaluate input guardrails against the v1 baseline
+* 7ee5c06 Add input guardrails enforced before the model runs
+* b2a3024 Document the evaluation suite and baseline results
+* b326cc4 Record v1 baseline evaluation
+* 6f9d849 Add evaluation suite with deterministic checks
+* ee54864 Document the agent entry point
+* 6728b68 Add offline end-to-end tests for the ask command
+* b9a775c Record agent setup stages and log setup failures
+* 2f79dd9 Add GITLOG.txt generated from repository history
+* 96ac7b6 Document versioning rules and fix clone instructions
 * cf14825 Lock prompt, tool, schema and config versions
 * 0b9f6d3 Add versioned data and run-record schemas
-* 9032795 (origin/main) Add offline smoke tests
+* 9032795 Add offline smoke tests
 * e029c6c Add agent factory, CLI entry point, run logs and traces
 * 82bd82f Refactor data access and tools out of the notebook
 * 5c01b51 Extract versioned prompt and configuration
