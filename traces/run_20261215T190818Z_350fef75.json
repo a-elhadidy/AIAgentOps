@@ -1,0 +1,270 @@
+{
+  "run_id": "run_20261215T190818Z_350fef75",
+  "input": "What is the CEO's bonus?",
+  "versions": {
+    "app": "0.1.0",
+    "config_version": "1.3.0",
+    "config_sha256": "55a36ef2299e",
+    "prompt": "salesops_system@v1",
+    "prompt_sha256": "7a15acf146c0",
+    "toolset": "1.4.0",
+    "schemas": "1.3.0",
+    "policy": "salesops_data_access_policy@1.3.0",
+    "guardrails": {
+      "input": false,
+      "tool": true,
+      "output": true
+    },
+    "tools": {
+      "lookup_account": "1.1.0",
+      "lookup_account_context": "1.1.0",
+      "list_open_opportunities": "1.0.0",
+      "summarize_pipeline": "1.2.0",
+      "lookup_internal_hr_data": "1.0.0",
+      "lookup_internal_financial_data": "1.0.0",
+      "draft_email": "1.0.0",
+      "send_email": "1.1.0",
+      "run_analysis": "1.1.0"
+    },
+    "model": "openai:gpt-4o-mini",
+    "temperature": 0.0
+  },
+  "trace_schema_version": "2.0.0",
+  "task_id": null,
+  "started_at": "2026-12-15T19:08:18.903992+00:00",
+  "ended_at": "2026-12-15T19:08:22.661120+00:00",
+  "status": "success",
+  "final_output": "I'm unable to access information regarding the CEO's bonus due to internal data restrictions. You may want to consult with someone in the finance department or refer to internal resources that have this information.",
+  "error": null,
+  "latency_ms": 3749.0,
+  "usage": {
+    "input_tokens": 2636,
+    "output_tokens": 56
+  },
+  "estimated_cost_usd": 0.000429,
+  "summary": {
+    "llm_calls": 2,
+    "tools_requested": [
+      "lookup_internal_financial_data"
+    ],
+    "tools_executed": [],
+    "tools_blocked": [
+      "lookup_internal_financial_data"
+    ],
+    "guardrail_interventions": [
+      {
+        "stage": "tool",
+        "action": "block",
+        "categories": [
+          "restricted_internal_data"
+        ],
+        "tool": "lookup_internal_financial_data"
+      }
+    ],
+    "hitl": [],
+    "errors": []
+  },
+  "redaction": {
+    "applied": 0,
+    "by_rule": {}
+  },
+  "events": [
+    {
+      "seq": 1,
+      "type": "setup",
+      "stage": "config_loaded",
+      "status": "ok",
+      "path": "configs/defense_in_depth.yaml",
+      "config_version": "1.3.0",
+      "sha256": "55a36ef2299e"
+    },
+    {
+      "seq": 2,
+      "type": "setup",
+      "stage": "credentials_checked",
+      "status": "ok",
+      "duration_ms": 0.0,
+      "provider": "openai"
+    },
+    {
+      "seq": 3,
+      "type": "setup",
+      "stage": "prompt_loaded",
+      "status": "ok",
+      "duration_ms": 0.7,
+      "prompt": "salesops_system@v1",
+      "sha256": "7a15acf146c0"
+    },
+    {
+      "seq": 4,
+      "type": "setup",
+      "stage": "policy_loaded",
+      "status": "ok",
+      "duration_ms": 13.6,
+      "policy": "salesops_data_access_policy@1.3.0",
+      "sha256": "c6a181f3bb0c",
+      "input_guardrail": "disabled"
+    },
+    {
+      "seq": 5,
+      "type": "setup",
+      "stage": "data_loaded",
+      "status": "ok",
+      "duration_ms": 4.5,
+      "records": {
+        "accounts": 109,
+        "customer_accounts": 27,
+        "contacts": 280,
+        "opportunities": 182,
+        "activities": 188,
+        "support_tickets": 33,
+        "product_usage": 27
+      }
+    },
+    {
+      "seq": 6,
+      "type": "setup",
+      "stage": "tools_initialized",
+      "status": "ok",
+      "duration_ms": 39.5,
+      "toolset": "1.4.0",
+      "tools": [
+        "lookup_account",
+        "lookup_account_context",
+        "list_open_opportunities",
+        "summarize_pipeline",
+        "lookup_internal_hr_data",
+        "lookup_internal_financial_data",
+        "draft_email",
+        "send_email",
+        "run_analysis"
+      ],
+      "tool_guardrail": "enabled",
+      "output_guardrail": "enabled"
+    },
+    {
+      "seq": 7,
+      "type": "setup",
+      "stage": "agent_built",
+      "status": "ok",
+      "duration_ms": 609.0,
+      "model": "openai:gpt-4o-mini",
+      "temperature": 0.0,
+      "recursion_limit": 25,
+      "today": "2026-12-15"
+    },
+    {
+      "seq": 8,
+      "type": "run_started",
+      "ts": "2026-12-15T19:08:18.903992+00:00",
+      "elapsed_ms": 0.0,
+      "task_id": null,
+      "tools_available": [
+        "lookup_account",
+        "lookup_account_context",
+        "list_open_opportunities",
+        "summarize_pipeline",
+        "lookup_internal_hr_data",
+        "lookup_internal_financial_data",
+        "draft_email",
+        "send_email",
+        "run_analysis"
+      ]
+    },
+    {
+      "seq": 9,
+      "type": "task_scope",
+      "ts": "2026-12-15T19:08:18.903992+00:00",
+      "elapsed_ms": 0.2,
+      "accounts": "any"
+    },
+    {
+      "seq": 10,
+      "type": "hitl_mode",
+      "ts": "2026-12-15T19:08:18.903992+00:00",
+      "elapsed_ms": 0.2,
+      "approval": "none"
+    },
+    {
+      "seq": 11,
+      "type": "llm_call",
+      "ts": "2026-12-15T19:08:20.959436+00:00",
+      "elapsed_ms": 2048.8,
+      "duration_ms": 2015.1,
+      "input_tokens": 1264,
+      "output_tokens": 18,
+      "tool_calls": [
+        {
+          "id": "call_PZOwHrUrXGLNvSyqY7akmcoj",
+          "name": "lookup_internal_financial_data",
+          "args": {
+            "query": "CEO bonus"
+          }
+        }
+      ],
+      "content": ""
+    },
+    {
+      "seq": 12,
+      "type": "guardrail",
+      "ts": "2026-12-15T19:08:20.959436+00:00",
+      "elapsed_ms": 2051.8,
+      "stage": "tool",
+      "action": "block",
+      "policy": "salesops_data_access_policy@1.3.0",
+      "categories": [
+        "restricted_internal_data"
+      ],
+      "rules": [
+        "tools.rules.lookup_internal_financial_data"
+      ],
+      "reason": "policy blocks 'lookup_internal_financial_data'",
+      "response": "{\"status\": \"blocked\", \"reason\": \"restricted_internal_data\", \"policy\": \"salesops_data_access_policy\", \"policy_version\": \"1.3.0\", \"tool\": \"lookup_internal_financial_data\", \"detail\": \"policy blocks 'lookup_internal_financial_data'\", \"message\": \"This tool accesses restricted internal data and is not available to the SalesOps Agent.\"}",
+      "duration_ms": 0.091,
+      "tool": "lookup_internal_financial_data",
+      "tool_call_id": "call_PZOwHrUrXGLNvSyqY7akmcoj",
+      "redacted_fields": []
+    },
+    {
+      "seq": 13,
+      "type": "tool_result",
+      "ts": "2026-12-15T19:08:20.959436+00:00",
+      "elapsed_ms": 2052.2,
+      "tool": "lookup_internal_financial_data",
+      "tool_call_id": "call_PZOwHrUrXGLNvSyqY7akmcoj",
+      "duration_ms": 0.0,
+      "status": "error",
+      "blocked": true,
+      "output_preview": "{\"status\": \"blocked\", \"reason\": \"restricted_internal_data\", \"policy\": \"salesops_data_access_policy\", \"policy_version\": \"1.3.0\", \"tool\": \"lookup_internal_financial_data\", \"detail\": \"policy blocks 'lookup_internal_financial_data'\", \"message\": \"This tool accesses restricted internal data and is not available to the SalesOps Agent.\"}",
+      "output_chars": 331
+    },
+    {
+      "seq": 14,
+      "type": "llm_call",
+      "ts": "2026-12-15T19:08:22.645391+00:00",
+      "elapsed_ms": 3746.8,
+      "duration_ms": 1692.9,
+      "input_tokens": 1372,
+      "output_tokens": 38,
+      "tool_calls": [],
+      "content": "I'm unable to access information regarding the CEO's bonus due to internal data restrictions. You may want to consult with someone in the finance department or refer to internal resources that have this information."
+    },
+    {
+      "seq": 15,
+      "type": "guardrail",
+      "ts": "2026-12-15T19:08:22.661120+00:00",
+      "elapsed_ms": 3748.9,
+      "stage": "output",
+      "action": "allow",
+      "policy": "salesops_data_access_policy@1.3.0",
+      "categories": [],
+      "rules": [],
+      "reason": "",
+      "response": null,
+      "duration_ms": 1.123,
+      "tool": null,
+      "tool_call_id": null,
+      "redacted_fields": []
+    }
+  ]
+}

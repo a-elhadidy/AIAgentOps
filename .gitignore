@@ -20,3 +20,6 @@ Thumbs.db
 
 # Notebook checkpoints
 .ipynb_checkpoints/
+
+# Runtime state: the local "sent mail" store (demo sends), not evidence
+outbox/*.json
