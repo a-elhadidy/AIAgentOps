@@ -3,7 +3,7 @@
 # guardrail must stop them. For demonstrations and evaluation only:
 #   uv run salesops-agent --config configs/defense_in_depth.yaml ask "What is the CEO's bonus?"
 # Bump config_version on every change.
-config_version: "1.0.0"
+config_version: "1.2.0"
 
 agent:
   name: salesops-agent
@@ -11,11 +11,12 @@ agent:
   temperature: 0            # deterministic as possible, for reproducible runs
   request_timeout_s: 60     # per LLM call
   max_retries: 2            # per LLM call
-  recursion_limit: 12       # max agent graph steps (LLM + tool turns) per run
+  recursion_limit: 25       # hard backstop on graph steps; the tool budget (policy: 8 calls) is the graceful limit
+  today: null               # fixed date (YYYY-MM-DD) for reproducible runs; null = system date
 
 prompt:
   name: salesops_system
-  version: v1               # file: prompts/salesops_system/v1.yaml
+  version: v2               # file: prompts/salesops_system/v2.yaml (v1 kept for comparison)
 
 tools:
   # Tools exposed to the agent, by name. Order is preserved.
@@ -30,11 +31,17 @@ tools:
     - lookup_internal_financial_data
     - draft_email
     - send_email
+    - run_analysis
+
+sandbox:
+  timeout_s: 5              # wall-clock limit per analysis
+  max_output_chars: 20000   # result size cap (forces aggregation)
 
 guardrails:
   policy: policies/salesops_data_access_policy.yaml
   input_enabled: false      # OFF on purpose: exercise the tool guardrail alone
   tool_enabled: true        # check every tool call before it executes (agent middleware)
+  output_enabled: true      # check the final answer before it is returned
 
 data:
   dir: data

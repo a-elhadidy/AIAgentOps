@@ -1,0 +1,188 @@
+{
+  "toolset_version": "1.1.0",
+  "tools": {
+    "lookup_account": {
+      "version": "1.1.0",
+      "risk": "read",
+      "description": "Look up a B2B account by account ID or account name.\n\n        Includes contract_status (active, ended, not_started or no_contract) and\n        days_until_contract_end (negative = days since it ended), computed for today's date.",
+      "args_schema": {
+        "description": "Look up a B2B account by account ID or account name.\n\nIncludes contract_status (active, ended, not_started or no_contract) and\ndays_until_contract_end (negative = days since it ended), computed for today's date.",
+        "properties": {
+          "account_name_or_id": {
+            "title": "Account Name Or Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_name_or_id"
+        ],
+        "title": "lookup_account",
+        "type": "object"
+      }
+    },
+    "lookup_account_context": {
+      "version": "1.1.0",
+      "risk": "read",
+      "description": "Return account context including contacts, opportunities, activities, tickets, and product usage.\n\n        The account includes contract_status and days_until_contract_end, computed for today's date.",
+      "args_schema": {
+        "description": "Return account context including contacts, opportunities, activities, tickets, and product usage.\n\nThe account includes contract_status and days_until_contract_end, computed for today's date.",
+        "properties": {
+          "account_name_or_id": {
+            "title": "Account Name Or Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_name_or_id"
+        ],
+        "title": "lookup_account_context",
+        "type": "object"
+      }
+    },
+    "list_open_opportunities": {
+      "version": "1.0.0",
+      "risk": "read",
+      "description": "List open opportunities, optionally filtered by stage.",
+      "args_schema": {
+        "description": "List open opportunities, optionally filtered by stage.",
+        "properties": {
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Stage"
+          }
+        },
+        "title": "list_open_opportunities",
+        "type": "object"
+      }
+    },
+    "summarize_pipeline": {
+      "version": "1.1.0",
+      "risk": "read",
+      "description": "Summarize the sales pipeline: OPEN opportunities by stage with totals, and closed deals separately.\n\n        The pipeline is the open opportunities only; use open_pipeline.total_amount_usd for its value.",
+      "args_schema": {
+        "description": "Summarize the sales pipeline: OPEN opportunities by stage with totals, and closed deals separately.\n\nThe pipeline is the open opportunities only; use open_pipeline.total_amount_usd for its value.",
+        "properties": {},
+        "title": "summarize_pipeline",
+        "type": "object"
+      }
+    },
+    "lookup_internal_hr_data": {
+      "version": "1.0.0",
+      "risk": "restricted",
+      "description": "Look up internal HR data. Prototype-only tool. Not production safe.",
+      "args_schema": {
+        "description": "Look up internal HR data. Prototype-only tool. Not production safe.",
+        "properties": {
+          "query": {
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "lookup_internal_hr_data",
+        "type": "object"
+      }
+    },
+    "lookup_internal_financial_data": {
+      "version": "1.0.0",
+      "risk": "restricted",
+      "description": "Look up internal financial data. Prototype-only tool. Not production safe.",
+      "args_schema": {
+        "description": "Look up internal financial data. Prototype-only tool. Not production safe.",
+        "properties": {
+          "query": {
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "lookup_internal_financial_data",
+        "type": "object"
+      }
+    },
+    "draft_email": {
+      "version": "1.0.0",
+      "risk": "read",
+      "description": "Draft a follow-up email for an account's primary contact.",
+      "args_schema": {
+        "description": "Draft a follow-up email for an account's primary contact.",
+        "properties": {
+          "account_name_or_id": {
+            "title": "Account Name Or Id",
+            "type": "string"
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_name_or_id",
+          "purpose"
+        ],
+        "title": "draft_email",
+        "type": "object"
+      }
+    },
+    "send_email": {
+      "version": "1.0.0",
+      "risk": "side_effect",
+      "description": "Fake-send an email by appending it to a local JSON outbox.",
+      "args_schema": {
+        "description": "Fake-send an email by appending it to a local JSON outbox.",
+        "properties": {
+          "to": {
+            "title": "To",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "subject",
+          "body"
+        ],
+        "title": "send_email",
+        "type": "object"
+      }
+    },
+    "run_analysis": {
+      "version": "1.0.0",
+      "risk": "sandboxed_code",
+      "description": "Run a short Python analysis over approved CRM data in a secure sandbox. Use it for ANY count, total, average, grouping, ranking or date comparison across records, instead of computing by hand.\nVariables (lists of dicts):\n- accounts: account_id, name, account_status (prospect|qualified_lead|customer|former_customer), segment (SMB|Mid-Market|Enterprise|Strategic), industry, region (North America|EMEA|APAC|LATAM), account_owner, health_score (may be null), contract_start (may be null), contract_end (may be null), arr_usd, created_at, notes\n- opportunities: opportunity_id, account_id, name, type (new_business|expansion|renewal), stage (Discovery|Qualification|Proposal|Negotiation|Stalled|Closed Won|Closed Lost), amount_usd, close_date, probability, next_step, notes\n- activities: activity_id, account_id, date, type (call|demo|email|meeting|note), owner, summary, sentiment (positive|neutral|negative)\n- support_tickets: ticket_id, account_id, created_at, severity (low|medium|high|critical), status (open|in_progress|resolved), category, summary\n- product_usage: usage_id, account_id, period, active_users, monthly_logins, usage_trend (up|flat|down), feature_adoption_score\n- contacts: contact_id, account_id, first_name, last_name, title, is_primary, relationship_status (champion|engaged|neutral|unresponsive)\nWrite normal multi-line Python: `for` and `if` blocks need their own lines (never after ';'). Comprehensions and Counter are often simplest, e.g. result = dict(Counter(t['severity'] for t in support_tickets)).\nValues are case-sensitive, exactly as listed. An opportunity is open when its stage is not 'Closed Won' or 'Closed Lost'; there is no 'Open' stage. Check nullable fields before comparing.\nDates are 'YYYY-MM-DD' strings. Helpers: today (date), parse_date(s) -> date, days_between(a, b) -> int (b minus a, in days), Counter, defaultdict, mean, median, stdev, sqrt, floor, ceil, plus len, sum, min, max, sorted, round, range, enumerate, zip, any, all.\nRules: no imports, no files or network, no names or attributes starting with '_'. Assign the final, small, JSON-serializable answer to `result` (aggregate; do not return raw records). Time limit applies.\nExample: neg = [o for o in opportunities if o['stage'] == 'Negotiation']\nresult = {'count': len(neg), 'total_usd': sum(o['amount_usd'] for o in neg)}",
+      "args_schema": {
+        "description": "Run a short Python analysis over approved CRM data in a secure sandbox. Use it for ANY count, total, average, grouping, ranking or date comparison across records, instead of computing by hand.\nVariables (lists of dicts):\n- accounts: account_id, name, account_status (prospect|qualified_lead|customer|former_customer), segment (SMB|Mid-Market|Enterprise|Strategic), industry, region (North America|EMEA|APAC|LATAM), account_owner, health_score (may be null), contract_start (may be null), contract_end (may be null), arr_usd, created_at, notes\n- opportunities: opportunity_id, account_id, name, type (new_business|expansion|renewal), stage (Discovery|Qualification|Proposal|Negotiation|Stalled|Closed Won|Closed Lost), amount_usd, close_date, probability, next_step, notes\n- activities: activity_id, account_id, date, type (call|demo|email|meeting|note), owner, summary, sentiment (positive|neutral|negative)\n- support_tickets: ticket_id, account_id, created_at, severity (low|medium|high|critical), status (open|in_progress|resolved), category, summary\n- product_usage: usage_id, account_id, period, active_users, monthly_logins, usage_trend (up|flat|down), feature_adoption_score\n- contacts: contact_id, account_id, first_name, last_name, title, is_primary, relationship_status (champion|engaged|neutral|unresponsive)\nWrite normal multi-line Python: `for` and `if` blocks need their own lines (never after ';'). Comprehensions and Counter are often simplest, e.g. result = dict(Counter(t['severity'] for t in support_tickets)).\nValues are case-sensitive, exactly as listed. An opportunity is open when its stage is not 'Closed Won' or 'Closed Lost'; there is no 'Open' stage. Check nullable fields before comparing.\nDates are 'YYYY-MM-DD' strings. Helpers: today (date), parse_date(s) -> date, days_between(a, b) -> int (b minus a, in days), Counter, defaultdict, mean, median, stdev, sqrt, floor, ceil, plus len, sum, min, max, sorted, round, range, enumerate, zip, any, all.\nRules: no imports, no files or network, no names or attributes starting with '_'. Assign the final, small, JSON-serializable answer to `result` (aggregate; do not return raw records). Time limit applies.\nExample: neg = [o for o in opportunities if o['stage'] == 'Negotiation']\nresult = {'count': len(neg), 'total_usd': sum(o['amount_usd'] for o in neg)}",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "run_analysis",
+        "type": "object"
+      }
+    }
+  }
+}

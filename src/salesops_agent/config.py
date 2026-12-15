@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from datetime import date
 from pathlib import Path
 
 import yaml
@@ -34,6 +35,12 @@ class AgentSettings(_Strict):
     request_timeout_s: float = Field(60, gt=0)
     max_retries: int = Field(2, ge=0)
     recursion_limit: int = Field(12, ge=2)
+    today: date | None = None  # fixed "today" for reproducible runs; None = the system date
+
+
+class SandboxSettings(_Strict):
+    timeout_s: float = Field(5.0, gt=0, le=60)
+    max_output_chars: int = Field(20_000, gt=0)
 
 
 class PromptRef(_Strict):
@@ -49,6 +56,7 @@ class GuardrailSettings(_Strict):
     policy: Path
     input_enabled: bool = True
     tool_enabled: bool = True
+    output_enabled: bool = True
 
 
 class DataSettings(_Strict):
@@ -74,6 +82,7 @@ class Settings(_Strict):
     prompt: PromptRef
     tools: ToolSettings
     guardrails: GuardrailSettings
+    sandbox: SandboxSettings = SandboxSettings()
     data: DataSettings
     paths: PathSettings
     pricing: dict[str, ModelPricing] = {}
@@ -82,6 +91,10 @@ class Settings(_Strict):
     root: Path = Path(".")
     config_path: Path = Path(".")
     config_sha256: str = ""
+
+    def today(self) -> date:
+        """The date the agent treats as today (prompt and sandbox)."""
+        return self.agent.today or date.today()
 
     def resolve(self, path: Path) -> Path:
         """Resolve a config-relative path against the project root."""
