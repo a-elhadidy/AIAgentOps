@@ -1,0 +1,32 @@
+[project]
+name = "salesops-agent"
+version = "0.1.0"
+description = "UdaCenture SalesOps Agent: the notebook prototype refactored into a reproducible, operational agentic system."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "langchain>=1.0,<2",
+    "langchain-openai>=1.0,<2",
+    "pydantic>=2.7,<3",
+    "python-dotenv>=1.0",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+salesops-agent = "salesops_agent.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/salesops_agent"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
