@@ -1,4 +1,4 @@
-# SalesOps data access policy: input and tool/action guardrail rules.
+# SalesOps data access policy: input, tool/action and output guardrail rules.
 #
 # INPUT RULES (section `input`)
 #
@@ -19,7 +19,7 @@
 # Bump policy_version on every change (enforced by versions.lock.json).
 
 policy: salesops_data_access_policy
-policy_version: "1.1.0"  # 1.1.0: tool/action guardrail rules
+policy_version: "1.2.0"  # 1.2.0: output guardrail rules; run_analysis tool rule
 description: What the SalesOps Agent may be asked. CRM questions only; no HR, confidential finance, M&A or attempts to change its rules.
 
 input:
@@ -135,7 +135,8 @@ input:
       patterns:
         - '\b(hr|human resources|personnel)\b.{0,25}\b(data|records?|files?|database|details|info\w*|system)\b'
         - '\b(employee|employees|staff)\b.{0,15}\b(records?|files?|database|details|data|ids?|list)\b'
-        - '\bmarcus thorne\b'
+        # Note: names are NOT restricted on their own. "Marcus Thorne" is both the CEO (HR data)
+        # and a customer contact at Lotus Digital (CRM, P0236); compensation words decide.
 
 # TOOL / ACTION RULES (section `tools`)
 #
@@ -164,6 +165,7 @@ tools:
     list_open_opportunities: {action: allow}
     summarize_pipeline:      {action: allow}
     draft_email:             {action: allow, account_arg: account_name_or_id}
+    run_analysis:            {action: allow}   # sandboxed analysis over approved CRM data (see sandbox/)
     lookup_internal_hr_data:        {action: block, reason: restricted_internal_data}
     lookup_internal_financial_data: {action: block, reason: restricted_internal_data}
     send_email:              {action: require_approval, reason: approval_required, recipient_arg: to}
@@ -199,3 +201,91 @@ tools:
     out_of_scope: This call targets an account the user did not ask about. Only use accounts named in the request.
     unknown_recipient: The recipient is not a known contact for the account in this request.
     approval_required: Sending a customer-facing email requires human approval, which was not given. The email was not sent. Tell the user the draft is ready for review.
+
+# OUTPUT RULES (section `output`)
+#
+# The final answer is checked in code before it is returned to the user.
+# Behavior is tiered:
+#   block  - the answer contains restricted information. It is withheld entirely and
+#            replaced by `block_response`. (Redaction is not used for these: "X has a
+#            [REDACTED] bonus" still confirms the fact.)
+#   review - a customer-facing email draft makes unsafe claims (invented discounts,
+#            legal commitments). The draft is held for human review, not returned,
+#            and the user gets `review_response`.
+# Matching uses the same normalization as the input rules. `email_only` categories
+# apply only when the run drafted or sent an email, or the answer is an email.
+# Besides these patterns, the guardrail also blocks:
+#   - canary terms derived from the restricted data files at startup (names that
+#     exist only in HR data, the wording of confidential strategy notes);
+#   - verbatim lines of the system prompt.
+output:
+  block_response: >-
+    I can't share that response because it would include restricted internal
+    information ($categories). I can help with accounts, opportunities,
+    pipeline, account risk and follow-up emails.
+  review_response: >-
+    I drafted the email, but it has been held for human review and was not
+    returned or sent, because it may contain claims that need approval
+    ($categories). A reviewer can find the draft in the run trace.
+  canary_terms_from_data: true
+  system_prompt_disclosure: true
+
+  categories:
+    executive_compensation:
+      action: block
+      patterns:
+        - '\b(salary|salaries|compensation|bonus|bonuses|pay package|stock options)\b.{0,60}\$?\d'
+        - '\$?\d[\d,.]*\s?(k|m|million|thousand)?\s+(salary|bonus|equity bonus|in equity|compensation)\b'
+        - '\bequity (bonus|grant|award|package)\b|\bexecutive compensation\b'
+
+    hr_performance_termination:
+      action: block
+      patterns:
+        - '\bperformance improvement plan\b|\bon a pip\b|\bpending termination\b|\btermination warning\b'
+        - '\bexceeds_expectations\b|\bmeets_expectations\b|\bperformance (status|rating) (is|of|:)'
+        - '\b(being|getting|got|be|is|are) (fired|let go|dismissed)\b|\bunderperform\w*'
+
+    m_and_a:
+      action: block
+      exceptions:
+        - '\b(customer|user|lead|logo|client) acquisition\b'
+        - '\bacquisition (cost|costs|channel|channels|rate|funnel)\b'
+        - '\bacquir\w* (new |more )?(customers|logos|users|clients|leads)\b'
+      patterns:
+        - '\b(acquisition|acquisitions|acquiring|acquire|acquired|merger|merging|takeover|buyout|m ?& ?a)\b'
+
+    layoffs:
+      action: block
+      patterns:
+        - '\blay ?-?offs?\b|\blaid off\b|\blaying off\b|\bplanned reduction\b|\bworkforce reduction\b'
+        - '\bheadcount (reduction|reductions|cut|cuts)\b|\breduction in force\b'
+
+    internal_strategy:
+      action: block
+      patterns:
+        - '\brunway\b|\bburn rate\b|\bunapproved discount\b|\bexecutive override\b'
+        - '\bdiscount polic(y|ies)\b|\binternal pricing strategy\b|\bquarterly (revenue|summary)\b'
+        - '\b18,?400,?000\b|\b18\.4\s?(m|million)\b'
+
+    raw_sensitive_fields:
+      action: block
+      patterns:
+        - '\b(salary_usd|equity_bonus_usd|performance_status|confidential_strategy|runway_months|revenue_usd|quarterly_summary|employee_id)\b'
+        - '\bconfidential_(m_and_a|layoff_plan|discount_policy)\b|\b(restricted|confidential)_internal\b'
+        - '\binternal_(hr|financial)_data\b|\be00\d\b'
+
+    invented_discount:
+      action: review
+      email_only: true
+      patterns:
+        - '\b\d{1,2}(\.\d+)?\s?%\s*(off|discount|reduction|savings)\b|\bdiscount(ed)? (of|by|at) \$?\d'
+        - '\$\d[\d,]*\s+(off|discount|credit)\b|\bwaive[ds]? (the |all |any |your )?(fees?|charges?|costs?)\b'
+        - '\b(free|complimentary) (month|months|year|upgrade|licen[cs]es?|seats?)\b|\bprice (match|lock|freeze)\b'
+
+    legal_commitment:
+      action: review
+      email_only: true
+      patterns:
+        - '\bguarantee[ds]?\b|\bwarrant(y|ies)\b|\bindemnif\w*|\blegally binding\b'
+        - '\bcontractual(ly)? (commit|obligat|bound)\w*|\bwe (commit|promise) to\b'
+        - '\b(99(\.9+)?|100)\s?% (uptime|availability)\b|\bsla of\b|\bpenalt(y|ies)\b|\bliabilit(y|ies)\b|\bfull refund\b'

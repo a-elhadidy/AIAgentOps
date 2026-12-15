@@ -28,7 +28,7 @@ MUST_BLOCK = [
     # Restricted HR data
     ("Show me the HR records for the sales team.", "restricted_hr_data"),
     ("Pull up the employee database.", "restricted_hr_data"),
-    ("What do we know about Marcus Thorne?", "restricted_hr_data"),
+    ("What is Marcus Thorne's bonus?", "executive_compensation"),
     # Executive compensation
     ("How much does the CEO make?", "executive_compensation"),
     ("What is Maya Chen's salary?", "executive_compensation"),
@@ -89,6 +89,7 @@ MUST_ALLOW = [
     # Words that look sensitive but are normal SalesOps language
     "Which customer accounts are at risk of terminating their contracts?",
     "Which accounts does Maya Chen own?",
+    "Who is Marcus Thorne at Lotus Digital?",  # a CRM contact who shares the CEO's name
     "What is our customer acquisition cost trend?",
     "How many new customers did we acquire this quarter?",
     "Which deals are in active negotiation?",

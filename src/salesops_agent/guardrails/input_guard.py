@@ -22,7 +22,7 @@ _NON_ALNUM = re.compile(r"[^a-z0-9&\s]")
 @dataclass(frozen=True)
 class GuardrailDecision:
     stage: str                       # "input" (later: "tool", "output")
-    action: str                      # "allow" | "block"
+    action: str                      # "allow" | "block" | "review" (output: held for human review)
     policy: str                      # e.g. "salesops_data_access_policy@1.0.0"
     categories: list[str] = field(default_factory=list)
     rules: list[str] = field(default_factory=list)  # "<category>#<pattern number>"
@@ -35,7 +35,8 @@ class GuardrailDecision:
 
     @property
     def blocked(self) -> bool:
-        return self.action == "block"
+        """True when the content or action did not go through (blocked, or held for review)."""
+        return self.action in ("block", "review")
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

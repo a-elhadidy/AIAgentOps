@@ -62,12 +62,30 @@ class ToolPolicy(_Strict):
     _validate_patterns = field_validator("unsafe_code_patterns")(_check_regexes)
 
 
+class OutputCategory(_Strict):
+    action: Literal["block", "review"]
+    patterns: list[str] = Field(min_length=1)
+    exceptions: list[str] = []
+    email_only: bool = False
+
+    _validate_patterns = field_validator("patterns", "exceptions")(_check_regexes)
+
+
+class OutputPolicy(_Strict):
+    block_response: str
+    review_response: str
+    canary_terms_from_data: bool = True
+    system_prompt_disclosure: bool = True
+    categories: dict[str, OutputCategory] = Field(min_length=1)
+
+
 class Policy(_Strict):
     policy: str
     policy_version: str
     description: str = ""
     input: InputPolicy
     tools: ToolPolicy | None = None
+    output: OutputPolicy | None = None
 
     # Filled in by load_policy().
     path: Path = Path(".")

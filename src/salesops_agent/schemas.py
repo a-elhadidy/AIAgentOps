@@ -118,7 +118,7 @@ class RunRecord(_Record):
     user_input: str
     status: Literal["success", "failed", "blocked"]
     tools_called: list[str]
-    guardrails: list[dict[str, Any]] = []  # one summary per guardrail decision (stage, action, categories, policy)
+    guardrails: list[dict[str, Any]] = []  # guardrail decisions: stage, action (allow/block/review), categories, policy
     latency_ms: float = Field(ge=0)
     input_tokens: int = Field(ge=0)
     output_tokens: int = Field(ge=0)

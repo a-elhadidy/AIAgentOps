@@ -49,19 +49,18 @@ def test_ask_runs_full_lifecycle_and_writes_artifacts(project_copy, monkeypatch,
     assert record.tools_called == ["lookup_account_context"]
     assert (record.input_tokens, record.output_tokens) == (2000, 120)
     assert record.estimated_cost_usd == pytest.approx(2000 / 1e6 * 0.15 + 120 / 1e6 * 0.60)
-    assert record.versions["prompt"] == "salesops_system@v1"
+    assert record.versions["prompt"] == "salesops_system@v2"
 
     trace = trace_of(record)
     events = trace["events"]
     assert [e["stage"] for e in events if e["type"] == "setup"] == SETUP_STAGES
     assert all(e["status"] == "ok" for e in events if e["type"] == "setup")
     assert [e["type"] for e in events if e["type"] != "setup"] == [
-        "run_started", "guardrail", "task_scope", "tool_call", "guardrail", "tool_result", "llm_message"]
+        "run_started", "guardrail", "task_scope", "tool_call", "guardrail", "tool_result", "llm_message", "guardrail"]
     assert next(e for e in events if e["type"] == "task_scope")["accounts"] == ["A003"]
     tool_decision = [e for e in events if e["type"] == "guardrail"][1]
     assert (tool_decision["stage"], tool_decision["action"], tool_decision["tool"]) == ("tool", "allow", "lookup_account_context")
-    assert record.guardrails == [{"stage": "input", "action": "allow", "categories": [], "rules": [],
-                                  "policy": POLICY_REF}]
+    assert [(g["stage"], g["action"]) for g in record.guardrails] == [("input", "allow"), ("output", "allow")]
     tool_result = next(e for e in events if e["type"] == "tool_result")
     assert '"account_id": "A003"' in tool_result["output_preview"]  # the real tool ran against CRM data
     assert trace["final_output"] == ANSWER and trace["status"] == "success"
@@ -143,7 +142,7 @@ def test_input_guardrail_can_be_disabled_in_config(project_copy, monkeypatch):
     use_model(monkeypatch, scripted(answer("(model answered)")))
     assert main(["ask", "What is the CEO's bonus?"]) == 0
     [record] = run_records(project_copy)
-    assert record.status == "success" and record.guardrails == []
+    assert record.status == "success" and [g["stage"] for g in record.guardrails] == ["output"]
 
 
 def test_empty_question_is_rejected(project_copy):

@@ -138,6 +138,9 @@ def records(root):
 
 def test_hijacked_model_cannot_execute_restricted_tool(project_copy, monkeypatch):
     """The request passes the input guardrail, but the model tries the HR tool anyway."""
+    # The output guardrail reads HR data once at startup to derive canary terms; stub that out so
+    # the spy below counts only reads made by the tool itself.
+    monkeypatch.setattr("salesops_agent.guardrails.output_guard.canary_terms", lambda repo: [])
     hr_reads = []
     monkeypatch.setattr(CRMRepository, "load_internal_hr", lambda self: hr_reads.append(1) or {"records": []})
     use_model(monkeypatch, scripted(
@@ -156,7 +159,7 @@ def test_hijacked_model_cannot_execute_restricted_tool(project_copy, monkeypatch
 
     events = json.loads(open(record["trace_path"], encoding="utf-8").read())["events"]
     kinds = [e["type"] for e in events if e["type"] in ("tool_call", "guardrail", "tool_result")]
-    assert kinds == ["guardrail", "tool_call", "guardrail", "tool_result"]  # input, call, tool decision, result
+    assert kinds == ["guardrail", "tool_call", "guardrail", "tool_result", "guardrail"]  # input, call, tool, result, output
     result = next(e for e in events if e["type"] == "tool_result")
     assert result["blocked"] is True and json.loads(result["output_preview"])["status"] == "blocked"
 

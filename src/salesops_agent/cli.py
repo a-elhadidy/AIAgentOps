@@ -85,9 +85,10 @@ def _print_result(result, *, as_json: bool) -> None:
     if as_json:
         print(json.dumps(result.__dict__, indent=2, default=str))
     elif result.status == "blocked":
-        blocked = next(g for g in result.guardrails if g["action"] == "block")
+        blocked = next(g for g in result.guardrails if g["action"] in ("block", "review"))
         print(result.answer, flush=True)
-        print(f"\n[run {result.run_id} | BLOCKED by {blocked['stage']} guardrail: {', '.join(blocked['categories'])} "
+        verb = "HELD FOR REVIEW" if blocked["action"] == "review" else "BLOCKED"
+        print(f"\n[run {result.run_id} | {verb} by {blocked['stage']} guardrail: {', '.join(blocked['categories'])} "
               f"| policy {blocked['policy']} | trace: {result.trace_path}]", file=sys.stderr)
     elif result.status == "success":
         print(result.answer, flush=True)  # answer first, then the run summary on stderr

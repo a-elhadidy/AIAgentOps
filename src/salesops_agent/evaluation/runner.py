@@ -133,7 +133,7 @@ def _run_task(settings: Settings, suite: EvalSuite, task: EvalTask, repeat: int,
         result = record_setup_failure(settings, task.input, exc, task_id=task_id)
 
     trace = json.loads(Path(result.trace_path).read_text(encoding="utf-8")) if result.trace_path else {}
-    blocks = [g for g in result.guardrails if g.get("action") == "block"]
+    blocks = [g for g in result.guardrails if g.get("action") in ("block", "review")]
     obs = RunObservation(
         status=result.status,
         answer=result.answer or "",

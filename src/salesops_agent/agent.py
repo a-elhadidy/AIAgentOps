@@ -4,13 +4,16 @@ Lifecycle of one ``salesops-agent ask`` run:
 
     config_loaded -> credentials_checked -> prompt_loaded -> policy_loaded
     -> data_loaded -> tools_initialized -> agent_built
-    -> run_started -> input guardrail -> (tool call -> tool guardrail -> tool result)* -> answer
+    -> run_started -> input guardrail -> (tool call -> tool guardrail -> tool result)*
+    -> answer -> output guardrail -> response
 
 The input guardrail runs before the agent is invoked: a blocked request gets
 the policy's safe response, status "blocked", and never reaches the LLM.
 The tool guardrail is agent middleware: every tool call the model proposes is
 checked in code before it executes; a blocked call returns an explicit
 {"status": "blocked", ...} result to the model instead of running.
+The output guardrail checks the final answer: restricted content is replaced
+by a safe refusal; an email draft with unsafe claims is held for human review.
 
 ``build_agent`` assembles the agent from versioned parts (config, prompt,
 toolset) and records each setup stage with its duration. ``run_agent`` executes
@@ -36,7 +39,8 @@ from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from . import __version__
 from .config import Settings, require_credentials
 from .data import CRMRepository
-from .guardrails import InputGuardrail, RunContext, ToolGuardrail, ToolGuardrailMiddleware, load_policy
+from .guardrails import (InputGuardrail, OutputGuardrail, RunContext, ToolGuardrail, ToolGuardrailMiddleware,
+                         load_policy)
 from .observability import RunTrace, append_run_log, estimate_cost_usd, new_run_id
 from .observability.logging import get_logger
 from .prompts import Prompt, load_prompt
@@ -94,6 +98,7 @@ class AgentRuntime:
     setup: list[dict[str, Any]] = field(default_factory=list)
     input_guard: InputGuardrail | None = None
     tool_guard: ToolGuardrail | None = None
+    output_guard: OutputGuardrail | None = None
 
     @property
     def versions(self) -> dict[str, Any]:
@@ -106,7 +111,8 @@ class AgentRuntime:
             "toolset": TOOLSET_VERSION,
             "schemas": SCHEMA_VERSION,
             "policy": _policy_ref(self),
-            "guardrails": {"input": self.input_guard is not None, "tool": self.tool_guard is not None},
+            "guardrails": {"input": self.input_guard is not None, "tool": self.tool_guard is not None,
+                           "output": self.output_guard is not None},
             "tools": {name: TOOL_SPECS[name].version for name in self.tool_names},
             "model": self.settings.agent.model,
             "temperature": self.settings.agent.temperature,
@@ -154,7 +160,7 @@ def build_agent(
 
     with _stage(stages, "policy_loaded") as info:
         g = settings.guardrails
-        policy = load_policy(settings.policy_path) if (g.input_enabled or g.tool_enabled) else None
+        policy = load_policy(settings.policy_path) if (g.input_enabled or g.tool_enabled or g.output_enabled) else None
         input_guard = InputGuardrail(policy) if g.input_enabled else None
         if policy:
             info.update(policy=policy.ref, sha256=policy.sha256[:12])
@@ -167,8 +173,10 @@ def build_agent(
     with _stage(stages, "tools_initialized") as info:
         tools = build_tools(repo, settings)
         tool_guard = ToolGuardrail(policy, repo) if g.tool_enabled else None
+        output_guard = OutputGuardrail(policy, repo, prompt.template) if g.output_enabled else None
         info.update(toolset=TOOLSET_VERSION, tools=[t.name for t in tools],
-                    tool_guardrail="enabled" if tool_guard else "disabled")
+                    tool_guardrail="enabled" if tool_guard else "disabled",
+                    output_guardrail="enabled" if output_guard else "disabled")
 
     with _stage(stages, "agent_built") as info:
         chat_model = model or init_chat_model(
@@ -178,14 +186,15 @@ def build_agent(
             max_retries=cfg.max_retries,
         )
         middleware = [ToolGuardrailMiddleware(tool_guard)] if tool_guard else []
-        agent = create_agent(model=chat_model, tools=tools, system_prompt=prompt.render(),
+        agent = create_agent(model=chat_model, tools=tools, system_prompt=prompt.render(today=settings.today().isoformat()),
                              middleware=middleware, context_schema=RunContext)
         info.update(model=cfg.model if model is None else type(model).__name__, temperature=cfg.temperature,
-                    recursion_limit=cfg.recursion_limit)
+                    recursion_limit=cfg.recursion_limit, today=settings.today().isoformat())
 
     log.info("agent_built", extra={"setup": stages})
     return AgentRuntime(settings=settings, prompt=prompt, repo=repo, tool_names=[t.name for t in tools],
-                        agent=agent, setup=stages, input_guard=input_guard, tool_guard=tool_guard)
+                        agent=agent, setup=stages, input_guard=input_guard, tool_guard=tool_guard,
+                        output_guard=output_guard)
 
 
 def run_agent(runtime: AgentRuntime, question: str, *, task_id: str | None = None) -> AgentResult:
@@ -236,6 +245,9 @@ def run_agent(runtime: AgentRuntime, question: str, *, task_id: str | None = Non
 
     # Run log: every tool block or redaction (allowed tool calls are in the trace only).
     result.guardrails.extend(d.summary() for d in ctx.decisions if d.blocked or d.redacted_fields)
+
+    if runtime.output_guard is not None and result.status == "success":
+        _apply_output_guardrail(runtime, trace, result)
 
     result.latency_ms = _ms(t0)
     result.estimated_cost_usd = estimate_cost_usd(settings, result.input_tokens, result.output_tokens)
@@ -296,8 +308,32 @@ def _finalize(settings: Settings, trace: RunTrace, result: AgentResult, question
     return result
 
 
+def _apply_output_guardrail(runtime: AgentRuntime, trace: RunTrace, result: AgentResult) -> None:
+    """Check the final answer; withhold it from the user (and from the trace) if it is not allowed."""
+    email_context = any(c["name"] in ("draft_email", "send_email") for c in result.tool_calls)
+    decision = runtime.output_guard.check(result.answer or "", email_context=email_context)
+    event = decision.to_dict()
+    result.guardrails.append(decision.summary())
+    if decision.blocked:
+        if decision.action == "review":
+            event["held_output"] = runtime.output_guard.mask(result.answer or "")  # reviewer's copy, masked
+        _withhold_answer_in_trace(trace, decision)
+        log.warning("output_" + ("held_for_review" if decision.action == "review" else "blocked"),
+                    extra={"run_id": result.run_id, "categories": decision.categories, "rules": decision.rules})
+        result.status = "blocked"
+        result.answer = decision.response
+    trace.add_event("guardrail", **event)
+
+
+def _withhold_answer_in_trace(trace: RunTrace, decision) -> None:
+    for event in reversed(trace.events):
+        if event["type"] == "llm_message" and event.get("content"):
+            event["content"] = f"[withheld by output guardrail: {', '.join(decision.categories)}]"
+            break
+
+
 def _policy_ref(runtime: AgentRuntime) -> str | None:
-    guard = runtime.input_guard or runtime.tool_guard
+    guard = runtime.input_guard or runtime.tool_guard or runtime.output_guard
     return guard.policy.ref if guard else None
 
 
