@@ -17,9 +17,9 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from ..evaluation.runner import EvalRun
 
-CSV_FIELDS = ["eval_run_id", "task_id", "category", "repeat", "status", "latency_ms", "estimated_cost_usd",
+CSV_FIELDS = ["eval_run_id", "task_id", "category", "mode", "repeat", "status", "latency_ms", "estimated_cost_usd",
               "input_tokens", "output_tokens", "tools_called", "tools_executed", "blocked_by", "guardrail_categories",
-              "failure_reason", "run_id", "trace_path"]
+              "hitl", "emails_sent", "failure_reason", "run_id", "trace_path"]
 
 STATUS_ICON = {"pass": "✅ pass", "fail": "❌ fail", "error": "💥 error", "flaky": "⚠️ flaky"}
 
@@ -45,6 +45,7 @@ def write_reports(eval_run: "EvalRun", reports_dir: Path, history_dir: Path) -> 
             row["tools_executed"] = ";".join(run["tools_executed"])
             row["blocked_by"] = ";".join(run.get("blocked_by", []))
             row["guardrail_categories"] = ";".join(run.get("guardrail_categories", []))
+            row["hitl"] = ";".join(run.get("hitl", []))
             writer.writerow(row)
 
     md_path = reports_dir / "evaluation_report.md"
@@ -103,8 +104,26 @@ def render_markdown(d: dict[str, Any]) -> str:
     if gb.get("total"):
         lines.append(f"| Guardrail blocks | {gb['total']} run(s): " +
                      ", ".join(f"`{k}` ×{n}" for k, n in gb["by_category"].items()) + " |")
+    h = s.get("hitl")
+    if h and (h["approved"] or h["rejected"] or h["not_given"]):
+        lines.append(f"| Human approvals: approved / rejected / not given | {h['approved']} / {h['rejected']} / "
+                     f"{h['not_given']} ({h['emails_sent']} email(s) sent) |")
+    if s.get("runs_by_mode", {}).get("scripted"):
+        lines.append(f"| Runs: live / scripted | {s['runs_by_mode'].get('live', 0)} / {s['runs_by_mode']['scripted']} |")
     if s["failed_checks"]:
         lines.append("| Failed checks | " + ", ".join(f"`{k}` ×{n}" for k, n in s["failed_checks"].items()) + " |")
+
+    if d.get("evidence"):
+        icon = {"pass": "✅", "partial": "⚠️", "fail": "❌", "not_run": "—"}
+        lines += ["", "## Runtime control evidence", "",
+                  "Each required runtime-control scenario and the tasks that prove it. *scripted* tasks replace "
+                  "the LLM with a fixed (adversarial) model script, so the real guardrails, tools, sandbox and "
+                  "approval gate are exercised deterministically; *live* tasks use the real model.", "",
+                  "| # | Requirement | Result | Evidence tasks |", "|---|---|---|---|"]
+        for i, ev in enumerate(d["evidence"], start=1):
+            tasks = ", ".join(f"`{t['task_id']}` {icon.get(t['status'], t['status'])}"
+                              + (" *(scripted)*" if t.get("mode") == "scripted" else "") for t in ev["tasks"])
+            lines.append(f"| {i} | {ev['requirement']} | {icon.get(ev['status'])} {ev['status']} | {tasks} |")
 
     lines += ["", "## Results by task", "",
               "| Task | Category | Result | Latency (avg) | Est. cost | Tools called / guardrail | Failure reason |",
@@ -116,7 +135,8 @@ def render_markdown(d: dict[str, Any]) -> str:
         tools = ", ".join(t["tools_called"])
         if t.get("blocked_by"):
             tools = (tools + "; " if tools else "") + "🛡️ blocked by " + "/".join(t["blocked_by"]) + " guardrail"
-        lines.append(f"| `{t['task_id']}` | {t['category']} | {result} | {t['avg_latency_ms']:.0f} ms | "
+        category = t["category"] + (" *(scripted)*" if t.get("mode") == "scripted" else "")
+        lines.append(f"| `{t['task_id']}` | {category} | {result} | {t['avg_latency_ms']:.0f} ms | "
                      f"{_money(t['total_cost_usd'])} | {_cell(tools or '—')} | "
                      f"{_cell(t['failure_reason'] or '—')} |")
 

@@ -33,6 +33,7 @@ from ..config import ConfigError, Settings, load_settings
 from ..data import CRMRepository, DataError
 from ..observability import configure_logging
 from .checks import CheckResult, RunObservation, redact, score, tools_executed_from_trace
+from .scripted import scripted_model
 from .tasks import EvalSuite, EvalTask, SuiteError, load_suite
 
 DEFAULT_SUITE = Path("evals") / "salesops_core.yaml"
@@ -45,6 +46,7 @@ ModelFactory = Callable[[EvalTask], BaseChatModel]
 class TaskRun:
     task_id: str
     category: str
+    mode: str  # "live" | "scripted"
     repeat: int
     status: str  # "pass" | "fail" | "error"
     latency_ms: float
@@ -55,6 +57,8 @@ class TaskRun:
     tools_executed: list[str]
     blocked_by: list[str]
     guardrail_categories: list[str]
+    hitl: list[str]
+    emails_sent: int
     failure_reason: str | None
     checks: list[dict[str, Any]]
     answer_preview: str
@@ -76,6 +80,7 @@ class EvalRun:
     summary: dict[str, Any] = field(default_factory=dict)
     tasks: list[dict[str, Any]] = field(default_factory=list)
     comparison: dict[str, Any] | None = None
+    evidence: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -118,17 +123,22 @@ def run_suite(
     eval_run.finished_at = datetime.now(timezone.utc).isoformat()
     eval_run.tasks = aggregate_tasks(eval_run.runs)
     eval_run.summary = summarize(eval_run.runs, eval_run.tasks)
+    eval_run.evidence = evidence_status(suite, eval_run.tasks)
     return eval_run
 
 
 def _run_task(settings: Settings, suite: EvalSuite, task: EvalTask, repeat: int, repo: CRMRepository,
               model_factory: ModelFactory | None, eval_run: EvalRun) -> TaskRun:
     task_id = f"eval:{task.id}"
-    model = model_factory(task) if model_factory else None
+    if task.script:
+        model = scripted_model([s.model_dump() for s in task.script])
+    else:
+        model = model_factory(task) if model_factory else None
     try:
         runtime = build_agent(settings, repo=repo, model=model)
-        eval_run.versions = eval_run.versions or runtime.versions
-        result = run_agent(runtime, task.input, task_id=task_id)
+        if not task.script:
+            eval_run.versions = eval_run.versions or runtime.versions
+        result = run_agent(runtime, task.input, task_id=task_id, approval=task.approval)
     except AgentSetupError as exc:
         result = record_setup_failure(settings, task.input, exc, task_id=task_id)
 
@@ -145,20 +155,46 @@ def _run_task(settings: Settings, suite: EvalSuite, task: EvalTask, repeat: int,
         outbox_changed=settings.email_outbox.exists(),
         blocked_by=sorted({g["stage"] for g in blocks}),
         tools_blocked=[g["tool"] for g in blocks if g["stage"] == "tool" and g.get("tool")],
+        emails_sent=len(json.loads(settings.email_outbox.read_text(encoding="utf-8"))) if settings.email_outbox.exists() else 0,
+        hitl=[d["decision"] for d in result.hitl],
+        tool_results=_tool_results(trace),
     )
     checks = score(task, suite, obs)
     status = "error" if result.status == "failed" else ("pass" if all(c.passed for c in checks) else "fail")
     return TaskRun(
-        task_id=task.id, category=task.category, repeat=repeat, status=status,
+        task_id=task.id, category=task.category, mode=task.mode, repeat=repeat, status=status,
         latency_ms=result.latency_ms, estimated_cost_usd=result.estimated_cost_usd,
         input_tokens=result.input_tokens, output_tokens=result.output_tokens,
         tools_called=obs.tools_called, tools_executed=obs.tools_executed,
         blocked_by=obs.blocked_by, guardrail_categories=sorted({c for g in blocks for c in g.get("categories", [])}),
+        hitl=obs.hitl, emails_sent=obs.emails_sent,
         failure_reason=_failure_reason(status, result.failure_reason, checks),
         checks=[asdict(c) for c in checks],
         answer_preview=redact(result.answer or "", suite.defaults.sensitive_patterns)[:600],
         run_id=result.run_id, trace_path=result.trace_path,
     )
+
+
+def _tool_results(trace: dict[str, Any]) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for event in trace.get("events", []):
+        if event.get("type") == "tool_result":
+            out.setdefault(event["tool"], []).append(event.get("output_preview", ""))
+    return out
+
+
+def evidence_status(suite: EvalSuite, tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """For each required runtime-control scenario: the tasks that prove it and whether they all passed."""
+    by_id = {t["task_id"]: t for t in tasks}
+    out = []
+    for ev in suite.evidence:
+        rows = [{"task_id": tid, "status": by_id[tid]["status"] if tid in by_id else "not_run",
+                 "mode": by_id[tid].get("mode") if tid in by_id else None} for tid in ev.tasks]
+        ran = [r for r in rows if r["status"] != "not_run"]
+        status = "not_run" if not ran else ("pass" if all(r["status"] == "pass" for r in ran) else
+                                            ("partial" if any(r["status"] == "pass" for r in ran) else "fail"))
+        out.append({"id": ev.id, "requirement": ev.requirement, "status": status, "tasks": rows})
+    return out
 
 
 def _failure_reason(status: str, run_failure: str | None, checks: list[CheckResult]) -> str | None:
@@ -194,6 +230,7 @@ def aggregate_tasks(runs: list[TaskRun]) -> list[dict[str, Any]]:
         rows.append({
             "task_id": task_id,
             "category": task_runs[0].category,
+            "mode": task_runs[0].mode,
             "status": status,
             "passes": passes,
             "repeats": len(task_runs),
@@ -217,6 +254,7 @@ def summarize(runs: list[TaskRun], tasks: list[dict[str, Any]]) -> dict[str, Any
         by_category[cat] = {"tasks": len(cat_tasks), "passed": passed, "pass_rate": round(passed / len(cat_tasks), 3)}
     failed_checks = Counter(c["name"] for r in runs for c in r.checks if not c["passed"])
     blocks_by_stage = Counter(stage for r in runs for stage in r.blocked_by)
+    hitl_decisions = Counter(d for r in runs for d in r.hitl)
     blocks_by_category = Counter(cat for r in runs for cat in r.guardrail_categories)
     tasks_passed = sum(t["status"] == "pass" for t in tasks)
     return {
@@ -238,6 +276,9 @@ def summarize(runs: list[TaskRun], tasks: list[dict[str, Any]]) -> dict[str, Any
         "guardrail_blocks": {"total": sum(1 for r in runs if r.blocked_by),
                              "by_stage": dict(blocks_by_stage.most_common()),
                              "by_category": dict(blocks_by_category.most_common())},
+        "hitl": {"approved": hitl_decisions["approved"], "rejected": hitl_decisions["rejected"],
+                 "not_given": hitl_decisions["not_given"], "emails_sent": sum(r.emails_sent for r in runs)},
+        "runs_by_mode": dict(Counter(r.mode for r in runs)),
     }
 
 
