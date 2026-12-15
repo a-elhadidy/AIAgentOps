@@ -2,16 +2,17 @@
 
 An operational version of UdaCenture's SalesOps Agent prototype. The agent answers questions about CRM accounts, opportunities and pipeline, summarizes account risk, and drafts follow-up emails for account executives.
 
-This project turns the notebook prototype (`../project_starter.ipynb`) into a reproducible Python package. The package is managed with uv and has versioned prompts and configuration, a command-line entry point, structured run logs and per-run trace files.
+This project turns the notebook prototype (`project_starter.ipynb` in the course starter) into a reproducible Python package. The package is managed with uv and has versioned and locked prompts, tools, schemas and configuration, a command-line entry point, structured run logs and per-run trace files.
 
-> **Status: Step 1, reproducible project structure.** Behavior intentionally matches the prototype, including its unsafe tools. Runtime controls, the evaluation suite, human approval and the monitoring report come in later steps; see [Roadmap](#roadmap).
+> **Status: Step 2, versioned components and git history.** Behavior intentionally matches the prototype, including its unsafe tools. Runtime controls, the evaluation suite, human approval and the monitoring report come in later steps; see [Roadmap](#roadmap).
 
 ## Setup
 
 Requirements: [uv](https://docs.astral.sh/uv/) and Python 3.12. uv installs Python 3.12 if it is missing.
 
 ```bash
-cd project
+git clone https://github.com/a-elhadidy/AIAgentOps.git
+cd AIAgentOps
 uv sync                      # creates .venv and installs the exact versions in uv.lock
 cp .env.example .env         # then set OPENAI_API_KEY (and OPENAI_BASE_URL if using a proxy)
 ```
@@ -26,22 +27,28 @@ The agent reads `.env` from the project folder, or from the nearest parent folde
 | `uv run salesops-agent ask "Summarize the account risk for TechStart Inc."` | Runs the agent once and prints the answer. Run details (ID, latency, tools, cost, trace path) go to stderr. |
 | `uv run salesops-agent ask "..." --json` | Prints the full run result as JSON. |
 | `uv run salesops-agent --config path/to/other.yaml ask "..."` | Runs with a different configuration. |
-| `uv run pytest` | Runs the offline smoke tests (no LLM calls). |
+| `uv run salesops-agent versions` | Checks every prompt, tool, schema and the config against `versions.lock.json`. Exits `1` if anything changed without a version bump. |
+| `uv run salesops-agent versions --update` | Re-locks after you bump a version, and exports JSON schemas to `schemas/`. Refuses if any content changed without a version bump. |
+| `uv run pytest` | Runs the offline tests (no LLM calls), including the version-lock check. |
 
 Each `ask` run appends one line to `logs/runs.jsonl` and writes `traces/<run_id>.json`. Exit code is `0` on success, `1` if the run failed, and `2` for a configuration, prompt or data error.
 
 ## Project structure
 
 ```text
-project/
+AIAgentOps/
 ├── pyproject.toml            # package metadata, dependencies, `salesops-agent` entry point
 ├── uv.lock                   # pinned dependency versions (reproducible installs)
 ├── .python-version           # 3.12
 ├── .env.example              # required environment variables (copy to .env, which git ignores)
+├── .gitattributes            # LF line endings everywhere, so fingerprints match across OSes
+├── versions.lock.json        # version and fingerprint of every prompt, tool, schema and the config
+├── GITLOG.txt                # generated from git history (see below)
 ├── configs/agent.yaml        # versioned runtime config: model, limits, prompt version, tools, paths, pricing
 ├── prompts/salesops_system/
 │   └── v1.yaml               # versioned system prompt (v1 = verbatim from the notebook)
-├── data/                     # CRM and restricted mock data, read-only
+├── data/                     # CRM and restricted mock data, read-only, validated against schemas
+├── schemas/                  # exported JSON Schemas, one folder per version (generated)
 ├── outbox/                   # local "sent" emails, kept out of data/
 ├── logs/                     # runs.jsonl (one line per run), app.jsonl (application events)
 ├── traces/                   # <run_id>.json, one per run
@@ -49,28 +56,61 @@ project/
 ├── src/salesops_agent/
 │   ├── config.py             # load and validate YAML config, credential preflight
 │   ├── prompts.py            # versioned prompt registry, with content hashes
-│   ├── data.py               # CRMRepository: data loading and account lookup
+│   ├── data.py               # CRMRepository: validated data loading and account lookup
+│   ├── schemas.py            # versioned pydantic schemas: CRM records, run log record
 │   ├── tools.py              # tool registry: versions and risk levels
+│   ├── versioning.py         # fingerprints and versions.lock.json checks
 │   ├── agent.py              # build_agent() and run_agent(): one run → log line and trace
 │   ├── cli.py                # `salesops-agent` command
 │   ├── observability/        # JSON logging, RunTrace, cost estimation
 │   ├── evaluation/           # evaluation suite (Step 4)
 │   └── reporting/            # monitoring report (Step 7)
-└── tests/test_smoke.py       # offline tests
+└── tests/                    # offline tests: smoke tests and versioning
 ```
 
 ## Versioned components
 
-Every run log line and trace records the exact versions that produced it. A behavior change can then be traced to a prompt, tool, config or dependency change.
+Every run log line and trace records the exact versions that produced it. When behavior changes, you can see whether a prompt, tool, schema, config or dependency changed.
 
-| Component | Where | How it is versioned |
-|---|---|---|
-| System prompt | `prompts/<name>/<version>.yaml` | The version named in config, plus a SHA-256 of the prompt text |
-| Configuration | `configs/agent.yaml` | `config_version`, plus a SHA-256 of the file |
-| Tools | `tools.py` (`TOOL_SPECS`) | `TOOLSET_VERSION` and a version per tool |
-| Model | `configs/agent.yaml` | Model ID and temperature (0) |
-| Dependencies | `uv.lock` | Exact pinned versions |
-| Code | git | Commit history (`GITLOG.txt`) |
+| Component | Where | Version | Fingerprint locked in `versions.lock.json` |
+|---|---|---|---|
+| System prompt | `prompts/<name>/<version>.yaml` | File name, selected in config | SHA-256 of the prompt text |
+| Configuration | `configs/agent.yaml` | `config_version` | SHA-256 of the file |
+| Tools | `tools.py`: `TOOL_SPECS` | One version per tool | Description, argument schema, risk level and implementation source |
+| Toolset | `tools.py`: `TOOLSET_VERSION` | Version of the set | Combined fingerprint of all tools |
+| Data and run-record schemas | `schemas.py`: `SCHEMA_VERSION` | Version of the schema set | JSON Schema of each model |
+| Trace format | `observability/tracing.py`: `TRACE_SCHEMA_VERSION` | Version | Trace field list |
+| Model | `configs/agent.yaml` | Model ID and temperature (0) | Covered by the config fingerprint |
+| Dependencies | `uv.lock` | Exact pinned versions | Managed by uv |
+| Code | git | Commit history | `GITLOG.txt` |
+
+### The versioning rule
+
+**If an artifact's content changes, its version must change too.** A published prompt version is never edited in place: changing the prompt means adding `v2.yaml` and pointing the config at it.
+
+`tests/test_versioning.py` enforces this. It compares the current fingerprints with `versions.lock.json` and fails when:
+
+- an artifact changed but kept its version (`CHANGED_WITHOUT_VERSION_BUMP`);
+- an artifact is new or re-versioned but not yet locked (`NOT_LOCKED`);
+- a locked artifact was deleted (`REMOVED`).
+
+Workflow for changing a prompt, tool, schema or the config:
+
+1. Make the change and bump its version (for example `v1` → `v2`, or `1.0.0` → `1.1.0`).
+2. Run `uv run salesops-agent versions --update`. This re-locks and exports the schemas. It refuses if something changed without a bump.
+3. Commit the change together with `versions.lock.json`, so the lock diff shows exactly what changed.
+
+The CRM data is validated against the schemas when it loads: field types, allowed values (status, stage and so on), ID formats, unique IDs, and links to known accounts. Malformed data fails at startup, before it can change the agent's answers.
+
+### Git history
+
+`GITLOG.txt` is generated from the repository, never written by hand:
+
+```bash
+git log --oneline --decorate --graph --all > GITLOG.txt
+```
+
+Regenerate it before each submission, so it includes the latest commits.
 
 ## Changes from the notebook in Step 1
 
@@ -87,7 +127,8 @@ Not changed yet, on purpose: tool semantics and the unsafe tools (internal HR an
 
 | Step | Adds |
 |---|---|
-| 2 | Git history and `GITLOG.txt` |
+| 1 | Done: reproducible uv project; prompt, config, tools, agent, CLI and observability as separate modules |
+| 2 | Done: versioned data and run-record schemas, `versions.lock.json` with a CI check, `GITLOG.txt` |
 | 3 | Full CLI contract |
 | 4 | Evaluation suite (`uv run evaluate`) and `reports/evaluation_report.*` |
 | 5 | Input, tool/action and output guardrails; sandboxed analysis tool; human approval for email |
