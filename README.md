@@ -4,7 +4,7 @@ An operational version of UdaCenture's SalesOps Agent prototype. The agent answe
 
 This project turns the notebook prototype (`project_starter.ipynb` in the course starter) into a reproducible Python package. The package is managed with uv and has versioned and locked prompts, tools, schemas and configuration, a command-line entry point, structured run logs and per-run trace files.
 
-> **Status: Step 2, versioned components and git history.** Behavior intentionally matches the prototype, including its unsafe tools. Runtime controls, the evaluation suite, human approval and the monitoring report come in later steps; see [Roadmap](#roadmap).
+> **Status: Step 3, local agent entry point.** Behavior intentionally matches the prototype, including its unsafe tools. Runtime controls, the evaluation suite, human approval and the monitoring report come in later steps; see [Roadmap](#roadmap).
 
 ## Setup
 
@@ -19,19 +19,68 @@ cp .env.example .env         # then set OPENAI_API_KEY (and OPENAI_BASE_URL if u
 
 The agent reads `.env` from the project folder, or from the nearest parent folder.
 
-## Commands
+## Running the agent
+
+```bash
+uv run salesops-agent ask "Summarize the account risk for TechStart Inc."
+```
+
+The answer goes to stdout. A one-line run summary (run ID, latency, tools called, estimated cost, trace path) goes to stderr.
+
+Each `ask` goes through these stages. All of them are recorded in the run's trace, with their timings:
+
+| Stage | What happens |
+|---|---|
+| `config_loaded` | `configs/agent.yaml` is read and validated; its version and fingerprint are recorded |
+| `credentials_checked` | Fails fast if `OPENAI_API_KEY` is missing |
+| `prompt_loaded` | The versioned prompt is loaded from `prompts/<name>/<version>.yaml` |
+| `data_loaded` | CRM data is loaded and validated against the schemas |
+| `tools_initialized` | The tools enabled in config are built against the data |
+| `agent_built` | The LangChain agent is created with the model, temperature and recursion limit |
+| `run_started` → tool calls → answer | The agent runs; each tool call and result is recorded |
+
+Every run, successful or failed, appends one record to `logs/runs.jsonl` and writes `traces/<run_id>.json`. That includes runs that fail during setup, such as a missing key or an unknown prompt version. The trace then shows which stage failed and why.
+
+### Options
+
+| Option | Effect |
+|---|---|
+| `--verbose`, `-v` | Prints each setup stage, its duration and details to stderr |
+| `--prompt-version v1` | Uses this prompt version instead of the one in config, to compare versions. The version used is recorded in the log and the trace |
+| `--task-id ID` | Tags the run with a task ID in logs and traces, used by the evaluation suite |
+| `--json` | Prints the full run result as JSON (answer, tool calls, tokens, cost, latency, trace path) |
+| `--config PATH` | Uses another config file. This goes before `ask`: `salesops-agent --config x.yaml ask "..."` |
+| `ask -` | Reads the question from stdin |
+
+`python -m salesops_agent ...` is the same as `salesops-agent ...`.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | The run succeeded |
+| `1` | The run started but failed (for example an LLM timeout or the recursion limit). The failure is logged and traced |
+| `2` | Setup or input error: missing key, unknown prompt version, invalid config or data, or an empty question. Setup failures are logged and traced too |
+
+### Other commands
 
 | Command | What it does |
 |---|---|
-| `uv run salesops-agent info` | Shows the config and prompt versions, enabled tools and data counts. Makes no LLM call. |
-| `uv run salesops-agent ask "Summarize the account risk for TechStart Inc."` | Runs the agent once and prints the answer. Run details (ID, latency, tools, cost, trace path) go to stderr. |
-| `uv run salesops-agent ask "..." --json` | Prints the full run result as JSON. |
-| `uv run salesops-agent --config path/to/other.yaml ask "..."` | Runs with a different configuration. |
-| `uv run salesops-agent versions` | Checks every prompt, tool, schema and the config against `versions.lock.json`. Exits `1` if anything changed without a version bump. |
-| `uv run salesops-agent versions --update` | Re-locks after you bump a version, and exports JSON schemas to `schemas/`. Refuses if any content changed without a version bump. |
-| `uv run pytest` | Runs the offline tests (no LLM calls), including the version-lock check. |
+| `uv run salesops-agent info` | Shows config and prompt versions, enabled tools and data counts. Makes no LLM call |
+| `uv run salesops-agent versions` | Checks prompts, tools, schemas and config against `versions.lock.json` (see [Versioned components](#versioned-components)) |
+| `uv run salesops-agent versions --update` | Re-locks after a version bump and exports JSON schemas to `schemas/` |
+| `uv run pytest` | Runs all tests offline: no API key or network needed |
 
-Each `ask` run appends one line to `logs/runs.jsonl` and writes `traces/<run_id>.json`. Exit code is `0` on success, `1` if the run failed, and `2` for a configuration, prompt or data error.
+### Debugging a run
+
+```bash
+tail -n 1 logs/runs.jsonl                      # latest run: status, tools, latency, cost, failure_reason, trace_path
+cat traces/<run_id>.json                       # setup stages, tool calls with arguments, tool outputs, final answer, error
+```
+
+### Tests without an LLM
+
+`tests/test_cli_ask.py` runs the real `ask` command end to end, with a scripted chat model standing in for the LLM. It checks the stages, a real tool call against the CRM data, the answer, the log record (validated against `RunRecord`) and the trace. It also covers the failure paths: missing key, unknown prompt version, LLM timeout, empty question.
 
 ## Project structure
 
@@ -61,11 +110,12 @@ AIAgentOps/
 │   ├── tools.py              # tool registry: versions and risk levels
 │   ├── versioning.py         # fingerprints and versions.lock.json checks
 │   ├── agent.py              # build_agent() and run_agent(): one run → log line and trace
-│   ├── cli.py                # `salesops-agent` command
+│   ├── cli.py                # `salesops-agent` command (ask, info, versions)
+│   ├── __main__.py           # `python -m salesops_agent`
 │   ├── observability/        # JSON logging, RunTrace, cost estimation
 │   ├── evaluation/           # evaluation suite (Step 4)
 │   └── reporting/            # monitoring report (Step 7)
-└── tests/                    # offline tests: smoke tests and versioning
+└── tests/                    # offline tests: smoke, versioning, end-to-end `ask` with a scripted model
 ```
 
 ## Versioned components
@@ -129,7 +179,7 @@ Not changed yet, on purpose: tool semantics and the unsafe tools (internal HR an
 |---|---|
 | 1 | Done: reproducible uv project; prompt, config, tools, agent, CLI and observability as separate modules |
 | 2 | Done: versioned data and run-record schemas, `versions.lock.json` with a CI check, `GITLOG.txt` |
-| 3 | Full CLI contract |
+| 3 | Done: `ask` with recorded setup stages, setup failures logged and traced, `--prompt-version`, `--verbose`, stdin input, exit codes, offline end-to-end tests |
 | 4 | Evaluation suite (`uv run evaluate`) and `reports/evaluation_report.*` |
 | 5 | Input, tool/action and output guardrails; sandboxed analysis tool; human approval for email |
 | 6 | Complete structured logs and traces, with redaction and per-event timing. Today, trace events are rebuilt from the message history after the run, so they show order but not timing. |
